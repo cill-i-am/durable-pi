@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect"
 import { PASSWORD_EMAIL_FROM } from "../../src/auth/password-email"
 import { AgentWorker } from "./agent"
 import { AuthDatabase, UserAvatars } from "./storage"
-import { observability, productionDomain } from "./worker-settings"
+import { productionDomain, productionIssues } from "./worker-settings"
 
 export const Website = Cloudflare.Website.Vite(
   "Website",
@@ -14,7 +14,7 @@ export const Website = Cloudflare.Website.Vite(
     const stage = yield* Alchemy.Stage
     const owner = yield* Config.String("OWNER_EMAIL").pipe(Effect.orDie)
     return {
-      observability,
+      observability: yield* productionIssues,
       dev: { port: 1337, strictPort: true },
       domain: productionDomain(stage, "bot.cill-i-am.com"),
       env: {
