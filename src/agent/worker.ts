@@ -4759,6 +4759,7 @@ export class PersonalAgent extends DurableObject<AgentEnv> {
       return conversationEvents(
         {
           latency: this.conversationLatency,
+          snapshotSuffix: url.searchParams.get("snapshotSuffix") === "1",
           milestones: url.searchParams.get("diagnostics") === "milestones",
           confirmation:
             url.searchParams.get("diagnostics") === "storage"

@@ -2,7 +2,7 @@ import type {
   ConversationWatch,
   ConversationView,
 } from "@earendil-works/pi-durable"
-import type { StreamChunk } from "@tanstack/ai/client"
+import { EventType, type StreamChunk } from "@tanstack/ai/client"
 import { Cause, Clock, Effect, Exit, Schema } from "effect"
 
 import { orDieAll } from "../../shared/effect"
@@ -17,6 +17,7 @@ import { probeHandoff, type HandoffPublication } from "../handoff"
 import type { ConversationLatency, FirstTextTrace } from "../latency"
 import { conversationOutput } from "./output"
 import { snapshotFromView } from "./pi-view"
+import { snapshotEncoder } from "./snapshot-codec"
 import { chatMessages, messageEvents } from "./tanstack"
 
 export class ConversationStreamError extends Schema.TaggedError<ConversationStreamError>()(
@@ -39,6 +40,7 @@ type Source<TError> = {
   confirmation?: Effect.Effect<void>
   paddingBytes?: 4096 | 16384
   milestones?: boolean
+  snapshotSuffix?: boolean
   snapshot: () => Effect.Effect<ChatState, TError>
   activeSession: () => Effect.Effect<string | undefined, TError>
   watch: (id: string) => Promise<ConversationWatch>
@@ -109,6 +111,8 @@ export function conversationEvents<TError>(
   run: ConversationEventRunner = Effect.runPromiseExit,
   resume?: { checkpoint: ConversationCheckpoint; after: string | null }
 ): Response {
+  const encode =
+    tanstack && source.snapshotSuffix ? snapshotEncoder() : undefined
   const cancelled = new AbortController()
   let consumerClosed = false
   let task: Promise<Exit.Exit<void, unknown>> | undefined
@@ -262,7 +266,10 @@ export function conversationEvents<TError>(
                   let batch =
                     firstText.data +
                     output
-                      .map((frame) => `data: ${JSON.stringify(frame)}\n\n`)
+                      .map(
+                        (frame) =>
+                          `data: ${JSON.stringify(encode && frame.type === EventType.MESSAGES_SNAPSHOT ? encode(frame) : frame)}\n\n`
+                      )
                       .join("")
                   // Advance the client only after every preceding frame has been
                   // delivered. A lost tail therefore causes a safe full resync.

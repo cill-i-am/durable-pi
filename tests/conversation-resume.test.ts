@@ -156,3 +156,58 @@ it("unchanged heartbeat reconciliation does not reserialize the checkpoint", asy
   expect(current).toHaveBeenCalledOnce()
   await reader.cancel()
 })
+it("recovers with full messages after a lost compact batch and after a cursor-only resume", async () => {
+  const checkpoint = new ConversationCheckpoint()
+  let current = state
+  let notify = () => {}
+  function start(after: string | null, snapshotSuffix = true) {
+    return conversationEvents(
+      {
+        snapshotSuffix,
+        snapshot: () => Effect.succeed(current),
+        activeSession: () => Effect.succeed(undefined),
+        watch: async () => {
+          throw new Error("unexpected watch")
+        },
+        subscribe: (listener) => {
+          notify = listener
+          return () => {}
+        },
+      },
+      new AbortController().signal,
+      true,
+      Effect.runPromiseExit,
+      { checkpoint, after }
+    ).body!.getReader()
+  }
+  function update(answer: string) {
+    current = {
+      ...state,
+      turns: [...state.turns.slice(0, -1), { ...state.turns.at(-1)!, answer }],
+    }
+    notify()
+  }
+  const first = start(null)
+  const initial = await read(first)
+  const acknowledged = initial.values.at(-1).value as string
+  update("changed")
+  const lost = await read(first)
+  expect(lost.value.name).toBe("durable-pi.snapshot-suffix.v1")
+  expect(lost.bytes).toBeLessThan(initial.bytes / 10)
+  await first.cancel()
+  const retry = start(acknowledged)
+  const replay = await read(retry)
+  expect(replay.value.type).toBe("MESSAGES_SNAPSHOT")
+  expect(JSON.stringify(replay.value)).toContain("changed")
+  await retry.cancel()
+  const resumed = start(replay.values.at(-1).value as string)
+  expect((await read(resumed)).value.name).toBe("durable-pi.cursor")
+  update("revised")
+  expect((await read(resumed)).value.type).toBe("MESSAGES_SNAPSHOT")
+  await resumed.cancel()
+  const legacy = start(null, false)
+  await read(legacy)
+  update("legacy")
+  expect((await read(legacy)).value.type).toBe("MESSAGES_SNAPSHOT")
+  await legacy.cancel()
+})
