@@ -8,7 +8,7 @@ import {
   AccessConflict,
   AccessDenied,
   Approval,
-  type AccessMode,
+  AccessMode,
   type ToolPolicy,
 } from "../contracts"
 import * as Domain from "../domain"
@@ -25,6 +25,7 @@ import {
   toolOperationHistory as history,
 } from "./schema"
 
+const decodeAccessMode = Schema.decodeUnknownSync(AccessMode)
 const query = <TValue>(
   operation: string,
   effect: Effect.Effect<TValue, EffectDrizzleQueryError>
@@ -76,9 +77,7 @@ export class AccessStore implements AccessLedger {
                 }))
                 .map((tool) => ({
                   ...tool,
-                  mode: Schema.decodeUnknownSync(
-                    Schema.Literals(["allow", "ask", "deny"])
-                  )(tool.mode),
+                  mode: decodeAccessMode(tool.mode),
                 }))
             })
           )
