@@ -171,15 +171,24 @@ export class SqliteWorkspace implements WorkspaceLedger {
       Effect.gen({ self: this }, function* () {
         const rows = yield* this.db.use((orm) =>
           this.query(
-            orm.select().from(files).orderBy(desc(files.createdAt), files.id)
+            orm
+              .select({ file: files, documentId: docs.id, videoId: videos.id })
+              .from(files)
+              .leftJoin(docs, eq(docs.id, files.id))
+              .leftJoin(videos, eq(videos.id, files.id))
+              .orderBy(desc(files.createdAt), files.id)
           )
         )
-        const result: WorkspaceFile[] = []
-        for (const row of rows) {
+        const result = []
+        for (const { file: row, documentId, videoId } of rows) {
           const file = this.file({ ...row, trashed: !!row.trashed })
           if (file.lifecycleVersion === 0)
             yield* this.saveUpload({ ...file, lifecycleVersion: 1 })
-          result.push({ ...file, lifecycleVersion: 1 })
+          result.push({
+            file: { ...file, lifecycleVersion: 1 },
+            hasDocument: documentId !== null,
+            hasVideo: videoId !== null,
+          })
         }
         return result
       })

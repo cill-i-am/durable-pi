@@ -220,14 +220,24 @@ export function makeWorkspace(
     }),
     list: Effect.fn("Workspace.list")(() =>
       Effect.gen(function* () {
-        return yield* Effect.forEach(yield* ledger.list(), (file) =>
-          Effect.gen(function* () {
-            return workspaceFileInfo(
-              file,
-              yield* ledger.document(file.id),
-              yield* ledger.video(file.id)
-            )
-          })
+        // Check existing jobs in file order, including unexpected file types.
+        // A concurrent upload, PDF promotion or retry can also create a job
+        // after the initial query, so keep those readers live.
+        return yield* Effect.forEach(
+          yield* ledger.list(),
+          ({ file, hasDocument, hasVideo }) =>
+            Effect.gen(function* () {
+              const readDocument =
+                hasDocument ||
+                file.kind === "document" ||
+                file.mime === "application/pdf"
+              const readVideo = hasVideo || file.kind === "video"
+              return workspaceFileInfo(
+                file,
+                readDocument ? yield* ledger.document(file.id) : undefined,
+                readVideo ? yield* ledger.video(file.id) : undefined
+              )
+            })
         )
       })
     ),
