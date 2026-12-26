@@ -6,7 +6,7 @@ import type { NativeCapacityRPC } from "../../src/terminal/adapters/capacity"
 import type { LinuxSandboxV1 } from "../../src/terminal/adapters/native-worker"
 import type { LinuxSandbox } from "../../src/terminal/worker"
 import { WorkspaceAssets } from "./storage"
-import { privateWorker } from "./worker-settings"
+import { privateWorker, productionIssues } from "./worker-settings"
 
 // Separate native namespace preserves the legacy namespace during cutover.
 const TerminalImage = Cloudflare.Container("TerminalImage", {
@@ -22,6 +22,7 @@ export const NativeTerminalWorker = Cloudflare.Worker(
     main: "./src/terminal/adapters/native-worker.ts",
     dev: { port: 1342, strictPort: true },
     ...privateWorker,
+    observability: productionIssues,
     compatibility: { date: "2026-10-02", flags: ["nodejs_compat"] },
     env: {
       SANDBOX: Cloudflare.DurableObject<LinuxSandboxV1>("LinuxSandboxV1", {
