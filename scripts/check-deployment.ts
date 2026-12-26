@@ -29,13 +29,20 @@ const live = await waitForDeployment(revision, {
 console.log(
   `Revision ${revision} is live on the website, Worker and ${live.agents.length} active agents.`
 )
-const request = (path: string, body?: unknown, origin = base) =>
-  fetch(base + path, {
+const request = (
+  path: string,
+  body?: unknown,
+  origin = base,
+  signal?: AbortSignal
+) => {
+  const deadline = AbortSignal.timeout(30_000)
+  return fetch(base + path, {
     method: body ? "POST" : "GET",
     headers: { "content-type": "application/json", origin },
     body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(30_000),
+    signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
   })
+}
 const readyBy = Date.now() + 180_000
 for (;;) {
   try {
@@ -46,7 +53,36 @@ for (;;) {
     await setTimeout(5000)
   }
 }
-for (const path of [
+
+// Only independent, anonymous GETs may overlap.
+async function checkReads(
+  paths: string[],
+  verify: (path: string, response: Response) => void | Promise<void>
+) {
+  const limit = 6
+  for (let i = 0; i < paths.length; i += limit) {
+    const batch = new AbortController()
+    const checks = paths.slice(i, i + limit).map(async (path) => {
+      const response = await request(path, undefined, base, batch.signal)
+      try {
+        await verify(path, response)
+      } finally {
+        if (!response.bodyUsed) await response.body?.cancel().catch(() => {})
+      }
+    })
+    // Handle every rejection immediately, but report failures in route order.
+    const settled = Promise.allSettled(checks)
+    try {
+      for (const check of checks) await check
+    } catch (error) {
+      batch.abort()
+      await settled
+      throw error
+    }
+  }
+}
+
+const pages = [
   "/agents",
   "/agents/archived?q=synthetic",
   "/agents/new",
@@ -60,14 +96,14 @@ for (const path of [
   "/agents/home/files/synthetic_file?preview=source",
   "/agents/home/activity?scope=all&filter=attention",
   "/agents/home/memory?tab=history&query=synthetic",
-]) {
-  const response = await request(path)
+]
+await checkReads(pages, async (path, response) => {
   assert.equal(response.status, 200, `Page failed: ${path}`)
   assert.match(response.headers.get("content-type") ?? "", /text\/html/)
   assert.ok(
     !(await response.text()).includes("This workspace link is invalid.")
   )
-}
+})
 assert.equal((await request("/api/agent/bots")).status, 401)
 const family = await request("/api/family")
 assert.equal(family.status, 401)
@@ -89,7 +125,7 @@ if (process.env.LEGACY_APP_URL) {
   assert.equal(legacy.status, 302)
   assert.equal(legacy.headers.get("location"), new URL("/", base).href)
 }
-for (const path of [
+const agentRoutes = [
   "state",
   "tasks",
   "events?protocol=tanstack",
@@ -113,8 +149,11 @@ for (const path of [
   "delegations/1/2",
   "plans",
   "plans/00000000-0000-4000-8000-000000000001",
-])
-  assert.equal((await request(`/api/agent/${path}`)).status, 401)
+]
+await checkReads(
+  agentRoutes.map((path) => `/api/agent/${path}`),
+  (path, response) => assert.equal(response.status, 401, path)
+)
 assert.equal((await request("/api/agent/delegations/control", {})).status, 401)
 assert.equal(
   (
