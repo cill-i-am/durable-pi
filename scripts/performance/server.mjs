@@ -1,3 +1,4 @@
+import { hash } from "node:crypto"
 import { readFile, stat, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import { resolve, extname } from "node:path"
@@ -43,6 +44,7 @@ const requests = []
 // Read-only startup/recovery cases share the real UI and synthetic transports.
 const startupCase = process.env.PERF_CASE
 const journey = startupCase === "journey"
+const journeyAssets = new Map()
 const sessions = new Map()
 const fixtureEmail = "browser-smoke@example.invalid"
 const fixturePassword = "Disposable browser fixture password 2026!"
@@ -194,6 +196,17 @@ server.listen(Number(process.argv[2] ?? 4397), "127.0.0.1", () =>
   console.log("Synthetic performance fixture ready")
 )
 
+function compressAsset(file, body) {
+  if (!journey) return gzipSync(body)
+  // The upgrade test swaps builds under the same path while the server runs.
+  const digest = hash("sha256", body)
+  const cached = journeyAssets.get(file)
+  if (cached?.digest === digest) return cached.compressed
+  const compressed = gzipSync(body)
+  journeyAssets.set(file, { digest, compressed })
+  return compressed
+}
+
 async function serveAsset(url, res) {
   try {
     const file = resolve(output, "." + decodeURIComponent(url.pathname))
@@ -210,7 +223,8 @@ async function serveAsset(url, res) {
       res.end()
       return
     }
-    const body = await readFile(resource ?? resolve(output, "index.html"))
+    const source = resource ?? resolve(output, "index.html")
+    const body = await readFile(source)
     const type =
       {
         ".js": "text/javascript",
@@ -218,7 +232,7 @@ async function serveAsset(url, res) {
         ".html": "text/html",
         ".woff2": "font/woff2",
       }[extname(resource ?? "index.html")] ?? "application/octet-stream"
-    const compressed = gzipSync(body)
+    const compressed = compressAsset(source, body)
     res.writeHead(200, {
       "content-type": type,
       "content-encoding": "gzip",
