@@ -8,7 +8,7 @@ import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 
 const requireRuntime = createRequire(import.meta.url)
-const { build } = requireRuntime("esbuild")
+const { build, stop: stopEsbuild } = requireRuntime("esbuild")
 const workerd = requireRuntime("workerd")
 const directory = await mkdtemp(join(tmpdir(), "durable-pi-routines-"))
 const server = createServer()
@@ -67,6 +67,7 @@ try {
     external: ["cloudflare:*", "node:*"],
     logLevel: "error",
   })
+  await stopEsbuild()
   const sourceHashes = Object.fromEntries(
     await Promise.all(
       Object.keys(built.metafile.inputs)

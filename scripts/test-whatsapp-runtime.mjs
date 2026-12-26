@@ -7,7 +7,7 @@ import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 
 const requireRuntime = createRequire(import.meta.url)
-const { build } = requireRuntime("esbuild"),
+const { build, stop: stopEsbuild } = requireRuntime("esbuild"),
   workerd = requireRuntime("workerd")
 const directory = await mkdtemp(join(tmpdir(), "pi-whatsapp-runtime-"))
 const server = createServer()
@@ -258,6 +258,7 @@ try {
     },
     logLevel: "error",
   })
+  await stopEsbuild()
   const schema = join(
     dirname(requireRuntime.resolve("workerd")),
     "..",

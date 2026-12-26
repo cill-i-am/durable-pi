@@ -7,7 +7,7 @@ import { tmpdir } from "node:os"
 import { dirname, resolve, join } from "node:path"
 
 const requireRuntime = createRequire(import.meta.url)
-const { build } = requireRuntime("esbuild")
+const { build, stop: stopEsbuild } = requireRuntime("esbuild")
 const workerd = requireRuntime("workerd")
 const directory = await mkdtemp(join(tmpdir(), "durable-pi-memory-"))
 await mkdir(join(directory, "storage"), { recursive: true })
@@ -21,6 +21,7 @@ await build({
   external: ["node:*", "cloudflare:*"],
   logLevel: "error",
 })
+await stopEsbuild()
 const listener = createServer()
 await new Promise((done) => listener.listen(0, "127.0.0.1", done))
 const port = listener.address().port
