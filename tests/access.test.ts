@@ -1,9 +1,9 @@
-import { Deferred, Effect } from "effect"
+import { Deferred, Effect, Schema } from "effect"
 import { describe, expect, it } from "vitest"
 
 import { AccessStore } from "../src/access/adapters/sqlite"
 import { AccessGate } from "../src/access/gate"
-import { database } from "./database"
+import { corrupt, database } from "./database"
 
 const input = () => ({
   id: crypto.randomUUID(),
@@ -17,6 +17,20 @@ const fixture = (mode: "allow" | "ask" | "deny" = "ask") =>
   )
 
 describe("durable tool authorization", () => {
+  it("rejects a corrupt grant written between admission and dispatch", () => {
+    const db = database()
+    const store = new AccessStore(db, () =>
+      Effect.succeed([{ name: "test", description: "Test", mode: "ask" }])
+    )
+    const intent = input()
+    Effect.runSync(store.update(intent.tool, 0, "allow"))
+    expect(Effect.runSync(store.begin(intent)).status).toBe("approved")
+    corrupt(db, "UPDATE tool_grants SET mode='invalid' WHERE name='test'")
+    expect(() => Effect.runSync(store.claim(intent.id))).toThrow(
+      Schema.SchemaError
+    )
+    expect(Effect.runSync(store.get(intent.id))?.status).toBe("approved")
+  })
   it("starts a new approval round after policy changes and fences stale decisions", () => {
     const store = fixture(),
       intent = input()

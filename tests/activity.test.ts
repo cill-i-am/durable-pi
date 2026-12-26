@@ -439,3 +439,47 @@ it("keeps unconfirmed background cleanup in attention and pending cleanup in act
     ).map((entry) => entry.reference)
   ).toEqual(["2"])
 })
+
+it("keeps failed turns visible across null, missing and duplicate retry references", () => {
+  const { db } = fixture(),
+    other = fixture()
+  const seed = (
+    database: typeof db,
+    id: string,
+    status: string,
+    creation: string | null
+  ) => {
+    database.run(
+      "INSERT INTO chat_turns(id,text,status,creation,created_at) VALUES(?,?,?,?,?)",
+      id,
+      "Synthetic",
+      status,
+      creation,
+      "2026-10-12T00:00:00.000Z"
+    )
+  }
+  seed(db, "a", "failed", null)
+  seed(db, "b", "failed", "{}")
+  seed(db, "c", "failed", '{"retryOf":null}')
+  seed(db, "d", "done", '{"retryOf":"b"}')
+  seed(db, "e", "done", '{"retryOf":"b"}')
+  seed(other.db, "a", "failed", null)
+  seed(other.db, "f", "done", '{"retryOf":"a"}')
+  const attention = { filter: "attention" as const, cursor: null }
+  const rows = Effect.runSync(activityEntries(db, bot, attention, 0))
+  expect(rows.map((row) => row.reference)).toEqual(["c", "a"])
+  expect(Effect.runSync(activityEntries(other.db, bot, attention, 0))).toEqual(
+    []
+  )
+  const { key, at } = rows[0]!
+  expect(
+    Effect.runSync(
+      activityEntries(db, bot, { ...attention, cursor: { key, at } }, 0)
+    ).map((row) => row.reference)
+  ).toEqual(["a"])
+  expect(
+    Effect.runSync(activityEntries(db, bot, query, 0))
+      .filter((row) => row.attention)
+      .map((row) => row.reference)
+  ).toEqual(["c", "a"])
+})
