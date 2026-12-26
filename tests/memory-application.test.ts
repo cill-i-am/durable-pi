@@ -396,6 +396,54 @@ it.effect(
     })
 )
 it.effect(
+  "the root tree reads only the visible ranges in order with bounded queries",
+  () =>
+    Effect.gen(function* () {
+      const { db, layer, memory } = yield* fixture
+      const tree = memoryReadRequest(
+        new Request("https://synthetic/api/agent/tree"),
+        "tree"
+      ).pipe(Effect.provide(layer))
+      const readTree = tree.pipe(
+        Effect.flatMap((response) => Effect.promise(() => response.json()))
+      )
+      expect(yield* readTree).toEqual([])
+      db.run("INSERT INTO memory_view VALUES (4,4),(3,1),(2,1),(0,2)")
+      db.run(
+        "INSERT INTO memory_nodes(start,count,text,bytes) VALUES (4,4,'last',4),(0,1,'outside',0),(3,1,'',0),(0,2,'🍀',4)"
+      )
+      expect(() =>
+        db.run(
+          "INSERT INTO memory_nodes(start,count,text,bytes) VALUES (4,4,'duplicate',9)"
+        )
+      ).toThrow()
+      const use = db.use
+      let queries = 0
+      db.use = (body) => {
+        queries++
+        return use(body)
+      }
+      expect(yield* readTree).toEqual([
+        { start: 0, count: 2, text: "🍀" },
+        { start: 2, count: 1, text: "Not summarized yet" },
+        { start: 3, count: 1, text: "" },
+        { start: 4, count: 4, text: "last" },
+      ])
+      expect(queries).toBeLessThanOrEqual(5)
+      const saved = yield* memory.snapshot()
+      expect(saved.until.nodes).toBe(4)
+      expect(saved.view.map((part) => part.built)).toEqual([
+        true,
+        false,
+        true,
+        true,
+      ])
+      db.run("UPDATE memory_nodes SET bytes=0 WHERE start=0 AND count=2")
+      const broken = yield* tree.pipe(Effect.exit)
+      expect(Exit.isFailure(broken) && Cause.hasDies(broken.cause)).toBe(true)
+    })
+)
+it.effect(
   "an import rechecks reply eligibility after hashing before entering its write transaction",
   () =>
     Effect.gen(function* () {
