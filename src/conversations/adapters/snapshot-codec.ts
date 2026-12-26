@@ -43,13 +43,32 @@ export function snapshotEncoder() {
   }
 }
 
+// SSE has already parsed these JSON objects. Copy their mutable containers
+// without duplicating the text retained by the processor and the dictionary.
+function copyWire<T>(value: T, depth = 0): T {
+  if (!value || typeof value !== "object") return value
+  if (depth >= 32) return structuredClone(value)
+  if (Array.isArray(value))
+    return value.map((item: unknown) => copyWire(item, depth + 1)) as T
+  const result = { ...value }
+  for (const key in value)
+    if (Object.hasOwn(value, key)) result[key] = copyWire(value[key], depth + 1)
+  return result
+}
+
+function retain(messages: Snapshot["messages"]) {
+  const count = prefix(messages).length
+  // Detach possible sliced strings from oversized backing buffers.
+  return count === messages.length
+    ? copyWire(messages)
+    : structuredClone(messages.slice(0, count))
+}
+
 export function snapshotDecoder() {
   let base: Snapshot["messages"] = []
   return (event: StreamChunk): StreamChunk => {
     if (event.type === EventType.MESSAGES_SNAPSHOT) {
-      base = structuredClone(
-        event.messages.slice(0, prefix(event.messages).length)
-      )
+      base = retain(event.messages)
       return event
     }
     if (event.type !== "CUSTOM" || event.name !== suffix) return event
@@ -67,7 +86,7 @@ export function snapshotDecoder() {
     )
       throw new Error("Invalid snapshot suffix")
     const messages = base.slice(0, value.keep).concat(value.messages)
-    base = structuredClone(messages.slice(0, prefix(messages).length))
+    base = retain(messages)
     return { type: EventType.MESSAGES_SNAPSHOT, messages }
   }
 }

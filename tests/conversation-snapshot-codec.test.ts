@@ -76,3 +76,14 @@ it("does not keep oversized entries in the dictionary", () => {
   encode(data)
   expect(encode(data)).toBe(data)
 })
+it("keeps nested client state private when the processor edits a previous message", () => {
+  const encode = snapshotEncoder(),
+    decode = snapshotDecoder()
+  const before = frame("a", "b")
+  const client = decode(structuredClone(encode(before)))
+  if (client.type !== EventType.MESSAGES_SNAPSHOT)
+    throw new Error("expected full snapshot")
+  Object.assign(client.messages[0]!.metadata!, { tampered: true })
+  const next = frame("a", "c")
+  expect(decode(encode(next))).toEqual(next)
+})

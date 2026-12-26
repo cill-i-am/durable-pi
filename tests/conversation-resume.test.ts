@@ -1,3 +1,4 @@
+import { EventType } from "@tanstack/ai/client"
 import { Effect } from "effect"
 import { afterEach, expect, it, vi } from "vitest"
 
@@ -210,4 +211,87 @@ it("recovers with full messages after a lost compact batch and after a cursor-on
   update("legacy")
   expect((await read(legacy)).value.type).toBe("MESSAGES_SNAPSHOT")
   await legacy.cancel()
+})
+
+it("recovers through the subscription after a compact update loses its cursor and the server rolls back", async () => {
+  const checkpoint = new ConversationCheckpoint()
+  let current = state,
+    notify = () => {}
+  const urls: URL[] = []
+  let dropped = false
+  vi.stubGlobal("fetch", async (input: string, init: RequestInit) => {
+    const url = new URL(input, "https://app.internal")
+    urls.push(url)
+    const first = urls.length === 1
+    const source = conversationEvents(
+      {
+        snapshotSuffix: first && url.searchParams.get("snapshotSuffix") === "1",
+        snapshot: () => Effect.succeed(current),
+        activeSession: () => Effect.succeed(undefined),
+        watch: async () => {
+          throw new Error("unexpected watch")
+        },
+        subscribe: (next) => {
+          notify = next
+          return () => {}
+        },
+      },
+      init.signal!,
+      true,
+      Effect.runPromiseExit,
+      { checkpoint, after: url.searchParams.get("after") }
+    )
+    if (!first) return source
+    const stream = source.body!.pipeThrough(
+      new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, controller) {
+          const text = new TextDecoder().decode(chunk)
+          if (!text.includes("durable-pi.snapshot-suffix.v1"))
+            return controller.enqueue(chunk)
+          dropped = true
+          controller.enqueue(
+            new TextEncoder().encode(text.split("\n\n")[0] + "\n\n")
+          )
+          controller.terminate()
+        },
+      })
+    )
+    return new Response(stream, { headers: source.headers })
+  })
+  const abort = new AbortController()
+  const live = conversationConnection("home")
+    .subscribe(abort.signal)
+    [Symbol.asyncIterator]()
+  const snapshots: string[] = []
+  let firstCursor: unknown
+  try {
+    for (let i = 0; i < 16; i++) {
+      const item = await live.next()
+      if (item.done) break
+      const event = item.value
+      if (event.type === EventType.MESSAGES_SNAPSHOT)
+        snapshots.push(JSON.stringify(event.messages))
+      if (event.type === "CUSTOM" && event.name === "durable-pi.cursor") {
+        if (firstCursor) break
+        firstCursor = event.value
+        current = {
+          ...state,
+          turns: [
+            ...state.turns.slice(0, -1),
+            { ...state.turns.at(-1)!, answer: "delivered-before-drop" },
+          ],
+        }
+        notify()
+      }
+    }
+    expect(dropped).toBe(true)
+    expect(urls).toHaveLength(2)
+    expect(urls[1]?.searchParams.get("after")).toBe(firstCursor)
+    expect(snapshots).toHaveLength(3)
+    expect(snapshots[1]).toContain("delivered-before-drop")
+    expect(snapshots[2]).toBe(snapshots[1])
+  } finally {
+    abort.abort()
+    await live.return?.(undefined)
+  }
 })
