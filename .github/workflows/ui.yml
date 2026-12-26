@@ -96,7 +96,7 @@ jobs:
           for attempt in {1..12}; do
             if curl -fsS --max-time 10 "$origin/revision.txt?sha=$GITHUB_SHA" | cmp - packages/ui/storybook-static/revision.txt &&
                curl -fsS --max-time 10 "$origin/index.json?sha=$GITHUB_SHA" | cmp - packages/ui/storybook-static/index.json; then
-              echo "Catalogue revision $GITHUB_SHA is live."
+              echo "Catalogue revision $GITHUB_SHA is live (attempt $attempt of 12)."
               exit 0
             fi
             sleep 5
