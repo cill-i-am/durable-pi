@@ -48,7 +48,10 @@ export interface WorkspaceLedger {
   read: (
     id: string
   ) => Effect.Effect<WorkspaceFile | undefined, WorkspaceUnavailable>
-  list: () => Effect.Effect<WorkspaceFile[], WorkspaceUnavailable>
+  list: () => Effect.Effect<
+    { file: WorkspaceFile; hasDocument: boolean; hasVideo: boolean }[],
+    WorkspaceUnavailable
+  >
   usage: () => Effect.Effect<
     { bytes: number; count: number },
     WorkspaceUnavailable

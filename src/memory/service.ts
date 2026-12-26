@@ -1,6 +1,6 @@
 import { Clock, Effect, Layer } from "effect"
 
-import type { MemoryError } from "./domain"
+import { nodeKey, type MemoryError } from "./domain"
 import type { MemoryLedger } from "./ledger"
 import { MemoryRepository } from "./repository"
 
@@ -68,15 +68,16 @@ export function makeMemoryRepository(
           Effect.gen(function* () {
             const until = yield* storage.watermark(),
               parts = yield* storage.parts()
-            const view = yield* Effect.forEach(parts, (part) =>
-              storage.node(part).pipe(
-                Effect.map((node) => ({
-                  ...part,
-                  text: node?.text,
-                  built: !!node,
-                }))
-              )
+            const nodes = new Map(
+              (parts.length ? yield* storage.viewNodes() : []).map((node) => [
+                nodeKey(node),
+                node,
+              ])
             )
+            const view = parts.map((part) => {
+              const node = nodes.get(nodeKey(part))
+              return { ...part, text: node?.text, built: !!node }
+            })
             return { until, parts, view }
           })
         )
