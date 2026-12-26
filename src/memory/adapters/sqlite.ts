@@ -403,7 +403,7 @@ class SqliteMemory implements MemoryLedger {
       orm.select({ n: countRows() }).from(t.memoryNodes)
     ).pipe(Effect.map((rows) => rows[0]!.n))
   }
-  private viewNodes(
+  viewNodes(
     table: typeof t.memoryView | typeof t.memoryCompactionView = t.memoryView
   ) {
     return this.rows(StoredNode, (orm) =>

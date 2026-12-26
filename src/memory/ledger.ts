@@ -42,6 +42,7 @@ export interface MemoryLedger {
   notes: () => Effect.Effect<MemoryNote[], MemoryError>
   total: () => Effect.Effect<number, MemoryError>
   parts: () => Effect.Effect<Part[], MemoryError>
+  viewNodes: () => Effect.Effect<MemoryNode[], MemoryError>
   node: (part: Part) => Effect.Effect<MemoryNode | undefined, MemoryError>
   nodeCount: () => Effect.Effect<number, MemoryError>
   entry: (id: number) => Effect.Effect<LogEntry | undefined, MemoryError>
