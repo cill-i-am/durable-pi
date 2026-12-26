@@ -7,7 +7,7 @@ import {
   isNotNull,
   lt,
   lte,
-  notExists,
+  notInArray,
   or,
 } from "drizzle-orm"
 import { alias } from "drizzle-orm/sqlite-core"
@@ -55,6 +55,7 @@ export function activityEntries(
   now: number
 ) {
   const retries = alias(chatTurns, "activity_retries")
+  const retryOf = jsonField<string>(retries.creation, "$.retryOf")
   const phase = jsonField<string>(chatTurns.recovery, "$.view.phase")
   return mapSqliteError(
     db.use((orm) => {
@@ -91,16 +92,14 @@ export function activityEntries(
           attention: caseWhen<number>(
             and(
               eq(chatTurns.status, "failed"),
-              notExists(
+              // Build one lookup for the page. A NULL in NOT IN would hide
+              // unrelated failures, including when legacy creation is absent.
+              notInArray(
+                chatTurns.id,
                 orm
-                  .select({ value: literal(1).as("value") })
+                  .select({ value: retryOf.as("value") })
                   .from(retries)
-                  .where(
-                    eq(
-                      jsonField<string>(retries.creation, "$.retryOf"),
-                      chatTurns.id
-                    )
-                  )
+                  .where(isNotNull(retryOf))
               )
             )!,
             1,
