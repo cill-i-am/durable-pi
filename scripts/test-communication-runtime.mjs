@@ -1548,14 +1548,8 @@ const config :Workerd.Config = (
   await fetch(`${origin}/website-session`, { method: "POST" })
   assert.equal((await websiteClosed).code, 1008)
   const sessionReads = await (await fetch(`${origin}/website-session`)).json()
-  await sleep(5500)
-  assert.equal(
-    (await (await fetch(`${origin}/website-session`)).json()).reads,
-    sessionReads.reads
-  )
-  console.log(
-    "PASS native website -> Agent gateway -> PersonalAgent -> Terminal: private HTTP, actual generated app execution and replay, real upgraded binary/resize relay, fresh session revocation and stopped rechecks."
-  )
+  // The personal probes use a separate owner while we observe the closed socket.
+  const checkStoppedSessionAt = performance.now() + 5500
   let stoppedPersonal = await call("personal/stop", a)
   assert(["stopping", "cancelled"].includes(stoppedPersonal.stopped.status))
   assert.equal(stoppedPersonal.stopped.session_id, null)
@@ -1924,6 +1918,18 @@ const config :Workerd.Config = (
     knownCachedInputTokens: 100,
     knownOutputTokens: 17,
   })
+  for (;;) {
+    const remaining = checkStoppedSessionAt - performance.now()
+    if (remaining <= 0) break
+    await sleep(Math.ceil(remaining))
+  }
+  assert.equal(
+    (await (await fetch(`${origin}/website-session`)).json()).reads,
+    sessionReads.reads
+  )
+  console.log(
+    "PASS native website -> Agent gateway -> PersonalAgent -> Terminal: private HTTP, actual generated app execution and replay, real upgraded binary/resize relay, fresh session revocation and stopped rechecks."
+  )
   await call("personal-code/uncertain-code", b)
   await call("personal/hold-code", a)
   await call("personal/hold-provider", a)
