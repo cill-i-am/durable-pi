@@ -7,7 +7,7 @@ import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 
 const requireRuntime = createRequire(import.meta.url)
-const { build } = requireRuntime("esbuild"),
+const { build, stop: stopEsbuild } = requireRuntime("esbuild"),
   workerd = requireRuntime("workerd")
 const negative = process.argv.includes("--negative-discovery")
 const directory = await mkdtemp(join(tmpdir(), "pi-conversation-runtime-"))
@@ -186,6 +186,7 @@ try {
         ]
       : [],
   })
+  await stopEsbuild()
   const schema = join(
     dirname(requireRuntime.resolve("workerd")),
     "..",

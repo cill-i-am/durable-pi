@@ -7,7 +7,7 @@ import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 
 const requireRuntime = createRequire(import.meta.url)
-const { build } = requireRuntime("esbuild")
+const { build, stop: stopEsbuild } = requireRuntime("esbuild")
 const workerd = requireRuntime("workerd")
 const directory = await mkdtemp(join(tmpdir(), "durable-pi-memory-summary-"))
 const listener = createServer()
@@ -105,6 +105,7 @@ try {
         ]
       : [],
   })
+  await stopEsbuild()
   const schema = join(
     dirname(requireRuntime.resolve("workerd")),
     "..",

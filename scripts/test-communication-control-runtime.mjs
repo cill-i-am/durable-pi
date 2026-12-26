@@ -8,7 +8,7 @@ import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 
 const requireRuntime = createRequire(import.meta.url)
-const { build } = requireRuntime("esbuild"),
+const { build, stop: stopEsbuild } = requireRuntime("esbuild"),
   workerd = requireRuntime("workerd")
 const negative = process.argv.includes("--negative-discovery")
 const negativeRecovery = process.argv.includes("--negative-exhausted-epoch")
@@ -443,6 +443,7 @@ try {
           ]
         : [],
   })
+  await stopEsbuild()
   if (bundleOnly) console.log("PASS communication control fixture bundle")
   else {
     const schema = join(

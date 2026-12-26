@@ -14,7 +14,7 @@ import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 
 const requireRuntime = createRequire(import.meta.url)
-const { build } = requireRuntime("esbuild")
+const { build, stop: stopEsbuild } = requireRuntime("esbuild")
 const workerd = requireRuntime("workerd")
 const directory = await mkdtemp(join(tmpdir(), "durable-pi-drizzle-"))
 let child,
@@ -81,6 +81,7 @@ try {
     define: { DRIZZLE_PROBE_MIGRATIONS: JSON.stringify(migrations) },
     logLevel: "error",
   })
+  await stopEsbuild()
   const schema = join(
     dirname(requireRuntime.resolve("workerd")),
     "..",

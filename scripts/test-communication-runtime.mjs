@@ -8,7 +8,7 @@ import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 
 const requireRuntime = createRequire(import.meta.url)
-const { build } = requireRuntime("esbuild")
+const { build, stop: stopEsbuild } = requireRuntime("esbuild")
 const workerd = requireRuntime("workerd")
 const dir = await mkdtemp(join(tmpdir(), "durable-pi-mailbox-"))
 let process,
@@ -106,6 +106,7 @@ try {
     external: ["node:*"],
     logLevel: "error",
   })
+  await stopEsbuild()
   await writeFile(
     join(dir, "fixture.capnp"),
     `using Workerd = import ${JSON.stringify(schema)};

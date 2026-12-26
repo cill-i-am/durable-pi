@@ -7,7 +7,7 @@ import { dirname, join } from "node:path"
 const root = process.cwd(),
   req = createRequire(root + "/package.json"),
   runtime = req
-const { build } = runtime("esbuild"),
+const { build, stop: stopEsbuild } = runtime("esbuild"),
   workerd = runtime("workerd")
 const dir = await mkdtemp("/tmp/upstream-rpc-control-")
 let child,
@@ -27,6 +27,7 @@ try {
     external: ["cloudflare:*"],
     logLevel: "error",
   })
+  await stopEsbuild()
   const schema = join(
     dirname(runtime.resolve("workerd")),
     "..",
