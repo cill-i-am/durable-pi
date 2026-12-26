@@ -20,7 +20,7 @@ export const Website = Cloudflare.Website.Vite(
       env: {
         // Changing the release also invalidates Alchemy's Vite build metadata.
         VITE_BUILD_ID: process.env.GITHUB_SHA ?? "development",
-        DB: AuthDatabase,
+        DB: yield* AuthDatabase,
         USER_AVATARS: UserAvatars,
         AGENT_SERVICE: AgentWorker,
         BETTER_AUTH_SECRET: Config.Redacted("BETTER_AUTH_SECRET"),

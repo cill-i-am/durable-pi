@@ -1,7 +1,7 @@
 import { it as effectIt } from "@effect/vitest"
 import { Clock, Cause, Effect, Exit, ManagedRuntime, Semaphore } from "effect"
 import { TestClock } from "effect/testing"
-import { afterEach, expect, it } from "vitest"
+import { afterEach, expect, it, vi } from "vitest"
 
 import {
   r2WorkspaceAssets,
@@ -160,6 +160,88 @@ it("rolls back failed ready publication while retaining the reservation and exac
   expect(result.status).toBe("ready")
   expect(Effect.runSync(f.ledger.list())).toHaveLength(1)
   expect(f.values.size).toBe(1)
+})
+
+it("lists a full workspace in file order and reads only existing preparation jobs", async () => {
+  const f = fixture()
+  f.db.run(`WITH RECURSIVE seq(i) AS (
+    SELECT 1 UNION ALL SELECT i + 1 FROM seq WHERE i < 1000
+  ) INSERT INTO workspace_files
+    (id,name,mime,kind,size,createdAt,status,lifecycle_version,hash)
+    SELECT printf('10000000-0000-4000-8000-%012d', i), 'note.md', 'text/plain',
+      'text', 8, printf('2026-10-%02d', 1 + i % 20), 'ready', 1, 'hash'
+    FROM seq`)
+  const ids = f.db
+    .all<{ id: string }>(
+      "SELECT id FROM workspace_files ORDER BY createdAt DESC, id"
+    )
+    .map(({ id }) => id)
+  const read = vi.spyOn(f.db, "use")
+  const rows = await Effect.runPromise(f.workspace.list())
+  expect(rows.map((file) => file.id)).toEqual(ids)
+  expect(read).toHaveBeenCalledTimes(1)
+  expect(rows[0]).not.toHaveProperty("hash")
+  expect(rows[0]).not.toHaveProperty("hasDocument")
+  // Preparation identity comes from the ledger, even for unexpected MIME.
+  f.db.run(
+    "INSERT INTO workspace_extractions (id,status,lifecycle_version) VALUES (?,'ready',1)",
+    ids[0]!
+  )
+  f.db.run(
+    "INSERT INTO workspace_video_preparations (id,status,lifecycle_version) VALUES (?,'ready',1)",
+    ids[999]!
+  )
+  read.mockClear()
+  const refreshed = await Effect.runPromise(f.workspace.list())
+  expect(refreshed[0]?.extraction?.status).toBe("ready")
+  expect(refreshed[999]?.video?.status).toBe("ready")
+  expect(refreshed[1]?.video).toBeUndefined()
+  expect(refreshed[1]?.extraction).toBeUndefined()
+  expect(read).toHaveBeenCalledTimes(3)
+  expect(f.calls.reads).toBe(0)
+})
+
+it.each(["pdf", "legacy PDF", "video"])(
+  "observes %s preparation started after the initial file query",
+  async (kind) => {
+    const f = fixture()
+    const input =
+      kind === "video"
+        ? upload("clip.mp4", "video/mp4", "\0\0\0\x18ftyp")
+        : pdf()
+    await Effect.runPromise(f.workspace.upload(input))
+    f.db.run("DELETE FROM workspace_extractions")
+    f.db.run("DELETE FROM workspace_video_preparations")
+    if (kind === "legacy PDF")
+      f.db.run("UPDATE workspace_files SET mime='application/octet-stream'")
+    const files = f.ledger.list()
+    vi.spyOn(f.ledger, "list").mockReturnValueOnce(
+      files.pipe(
+        Effect.tap(f.workspace.retryExtraction(input.id).pipe(Effect.orDie))
+      )
+    )
+    const [file] = await Effect.runPromise(f.workspace.list())
+    const job = kind === "video" ? file?.video : file?.extraction
+    expect(job?.status).toBe("pending")
+  }
+)
+
+it("retains earlier expiry writes when a later preparation is corrupt", async () => {
+  const f = fixture(),
+    input = await Effect.runPromise(f.workspace.upload(pdf()))
+  f.db.run(
+    "UPDATE workspace_extractions SET recovery_deadline=0 WHERE id=?",
+    input.id
+  )
+  f.db.run(
+    "INSERT INTO workspace_video_preparations (id,status,lifecycle_version,frames) VALUES (?,'ready',1,99)",
+    input.id
+  )
+  const failed = await Effect.runPromiseExit(f.workspace.list())
+  expect(Exit.isFailure(failed) && Cause.hasDies(failed.cause)).toBe(true)
+  expect(f.db.all("SELECT status FROM workspace_extractions")).toEqual([
+    { status: "failed" },
+  ])
 })
 
 it("keeps malformed file/job records as defects and performs no asset read for corrupt metadata", async () => {
