@@ -1,5 +1,7 @@
 import * as Cloudflare from "@alchemy.run/cloudflare"
 
+// Yield this resource in Worker props. Its stable ID alone does not order
+// an in-place migration before the Worker upload.
 export const AuthDatabase = Cloudflare.D1.Database("AuthDatabase", {
   migrations: "./migrations/auth",
 })

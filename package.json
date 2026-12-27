@@ -57,7 +57,7 @@
     "build:storybook": "pnpm --filter @workspace/ui build-storybook",
     "test:ui": "pnpm --filter @workspace/ui test",
     "test:ui:browser": "pnpm --filter @workspace/ui test:browser",
-    "deploy:ui": "pnpm --filter @workspace/ui deploy",
+    "deploy:ui": "pnpm --filter @workspace/ui run deploy",
     "lint:effect": "effect-tsrs diagnostics --project tsconfig.json --lspconfig '{}'",
     "bench:typecheck": "node scripts/bench-typecheck.mjs",
     "test:tooling": "node --test scripts/typecheck-tooling.test.mjs",
@@ -134,6 +134,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@alchemy.run/sql": "2.0.0-beta.87",
     "@chat-adapter/state-memory": "4.45.0",
     "@cloudflare/sandbox-v0": "npm:@cloudflare/sandbox@0.12.14",
     "@cloudflare/workers-types": "5.20261117.1",

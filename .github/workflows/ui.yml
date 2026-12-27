@@ -4,6 +4,8 @@ on:
     paths:
       [
         "packages/ui/**",
+        "package.json",
+        "tsconfig.json",
         "pnpm-lock.yaml",
         "pnpm-workspace.yaml",
         "components.json",
@@ -14,6 +16,8 @@ on:
     paths:
       [
         "packages/ui/**",
+        "package.json",
+        "tsconfig.json",
         "pnpm-lock.yaml",
         "pnpm-workspace.yaml",
         "components.json",
@@ -56,7 +60,7 @@ jobs:
           if-no-files-found: ignore
   deploy:
     needs: verify
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment:
@@ -64,6 +68,8 @@ jobs:
       url: https://ui.cill-i-am.com
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -71,7 +77,29 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:storybook
+      - name: Check catalogue inputs and stamp the verified revision
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git fetch --no-tags --depth=1 origin refs/heads/main
+          # A later unrelated push doesn't trigger a replacement catalogue build.
+          git diff --exit-code --stat HEAD FETCH_HEAD -- packages/ui package.json tsconfig.json pnpm-lock.yaml pnpm-workspace.yaml components.json .github/workflows/ui.yml
+          printf '%s\n' "$GITHUB_SHA" > packages/ui/storybook-static/revision.txt
       - run: pnpm deploy:ui
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Verify the live catalogue and revision
+        shell: bash
+        run: |
+          set -o pipefail
+          origin=https://ui.cill-i-am.com
+          for attempt in {1..12}; do
+            if curl -fsS --max-time 10 "$origin/revision.txt?sha=$GITHUB_SHA" | cmp - packages/ui/storybook-static/revision.txt &&
+               curl -fsS --max-time 10 "$origin/index.json?sha=$GITHUB_SHA" | cmp - packages/ui/storybook-static/index.json; then
+              echo "Catalogue revision $GITHUB_SHA is live (attempt $attempt of 12)."
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::Live catalogue did not match the verified build."
+          exit 1
