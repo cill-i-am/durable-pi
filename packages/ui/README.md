@@ -4,7 +4,7 @@ Paper-first UI primitives in a shadcn-compatible workspace package. Storybook is
 
 Import components from `@workspace/ui/components/button`, utilities from `@workspace/ui/lib/utils`, and styles from `@workspace/ui/globals.css`. Components are source exports; no bundled duplicate of React or app backend is included.
 
-The application has not been migrated to this package. The source of visual intent is Paper's **UI primitives** page, including **Cards & frames**. Native Base UI retains focus, gestures, keyboard handling and overlay lifetime; XState/Effect owns the review scenario lifecycle.
+The application imports shared controls from this package and keeps some app-specific components in `src/components/ui`. Paper's **UI primitives** page, including **Cards & frames**, guides the design. Base UI handles focus, gestures, keyboard input and overlays. XState and Effect manage the review scenarios.
 
 Commands from the repository root:
 
