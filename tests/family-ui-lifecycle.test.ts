@@ -8,7 +8,10 @@ import { initialTransition, transition } from "xstate"
 import { makeFamilyAccess } from "../src/features/family/family-access-owner"
 import { makeFamilyChange } from "../src/features/family/family-change-owner"
 import { familyChangeMachine } from "../src/features/family/family-change.machine"
-import { makeFamilyJoin } from "../src/features/family/family-join-owner"
+import {
+  makeFamilyJoin,
+  readJoinLink,
+} from "../src/features/family/family-join-owner"
 import { invitationRecord } from "../src/features/family/invitation-record"
 import { makeModelSignIn } from "../src/features/family/model-sign-in-owner"
 import { modelSignInMachine } from "../src/features/family/model-sign-in.machine"
@@ -70,6 +73,7 @@ function join(overrides: Partial<Parameters<typeof makeFamilyJoin>[0]> = {}) {
     preview: vi.fn(async (id) => invitation(id)),
     refresh: vi.fn(async () => undefined),
     session: () => null,
+    enroll: vi.fn(async () => undefined),
     change: vi.fn(async () => undefined),
     joined: vi.fn(),
     classify: () => ({ unavailable: false, temporary: false }),
@@ -342,6 +346,186 @@ describe("model sign-in owner", () => {
 })
 
 describe("invitation owner", () => {
+  const enroll = (generation = 1) =>
+    ({
+      type: "COMMAND",
+      command: { kind: "enroll", generation, name: "  Alex  " },
+    }) as const
+  const link = (id: string) =>
+    readJoinLink(`#invitation=${id}&enroll=proof-${id}`, () => null)
+
+  it("uses only the proof from this invitation and still requires explicit verified acceptance", async () => {
+    let session: { email: string; verified: boolean } | null = null
+    const owner = join({ session: () => session })
+    const source = link("a")
+    try {
+      expect(source.href).toBe("/join#invitation=a")
+      expect(JSON.stringify(source)).not.toContain("proof-a")
+      owner.open(source.id, source.token, source.enrollment)
+      await ready(owner)
+      expect(JSON.stringify(owner.actor.getSnapshot().context)).not.toContain(
+        "proof-a"
+      )
+      owner.actor.send({ type: "SESSION", pending: false, session })
+      owner.actor.send(enroll())
+      owner.actor.send(enroll())
+      await vi.waitFor(() => expect(owner.ports.refresh).toHaveBeenCalledOnce())
+      await ready(owner)
+      expect(owner.ports.enroll).toHaveBeenCalledExactlyOnceWith(
+        {
+          kind: "invitation",
+          invitationId: "a",
+          proof: "proof-a",
+          name: "Alex",
+        },
+        expect.any(AbortSignal)
+      )
+      expect(owner.actor.getSnapshot().context.source.proof).toBeNull()
+      expect(() => Redacted.value(source.enrollment!.proof)).toThrow()
+      expect(owner.ports.verify).not.toHaveBeenCalled()
+      session = { email: invitation("a").email, verified: false }
+      owner.actor.send({ type: "SESSION", pending: false, session })
+      owner.actor.send({ type: "COMMAND", command: { kind: "accept" } })
+      await tick()
+      expect(owner.ports.change).not.toHaveBeenCalled()
+      expect(owner.ports.joined).not.toHaveBeenCalled()
+      session = { ...session, verified: true }
+      owner.actor.send({ type: "SESSION", pending: false, session })
+      owner.actor.send({ type: "COMMAND", command: { kind: "accept" } })
+      await vi.waitFor(() =>
+        expect(owner.ports.joined).toHaveBeenCalledWith("a")
+      )
+      expect(owner.ports.change).toHaveBeenCalledExactlyOnceWith(
+        invitation("a"),
+        { kind: "accept" },
+        expect.any(AbortSignal)
+      )
+    } finally {
+      await owner.close()
+    }
+  })
+
+  it.each([
+    "#enroll=orphan",
+    "#invitation=a",
+    "#invitation=a&enroll=",
+    "#invitation=a&invitation=b&enroll=ambiguous",
+    "#invitation=a&enroll=one&enroll=two",
+    "#invitation=a&token=verification&enroll=other",
+  ])(
+    "never takes a proof from a missing or ambiguous pair in %s",
+    (fragment) => {
+      const source = readJoinLink(fragment, () => "restored")
+      expect(source.enrollment).toBeNull()
+      expect(source.href).toMatch(/^\/join#invitation=(a|restored)$/)
+    }
+  )
+
+  it("rejects a proof from a different invitation and rechecks the live account before enrollment", async () => {
+    const owner = join({
+      session: () => ({ email: "other@example.invalid", verified: true }),
+    })
+    try {
+      owner.open("b", null, link("a").enrollment)
+      await ready(owner)
+      expect(owner.actor.getSnapshot().context.source.proof).toBeNull()
+      owner.actor.send({ type: "SESSION", pending: false, session: null })
+      owner.actor.send(enroll())
+      owner.open("b", null, link("b").enrollment)
+      await vi.waitFor(() =>
+        expect(owner.actor.getSnapshot().context.source.generation).toBe(2)
+      )
+      await ready(owner)
+      owner.actor.send(enroll(2))
+      await vi.waitFor(() =>
+        expect(owner.actor.getSnapshot().context.error).toContain(
+          "account has changed"
+        )
+      )
+      expect(owner.ports.enroll).not.toHaveBeenCalled()
+      expect(owner.ports.change).not.toHaveBeenCalled()
+    } finally {
+      await owner.close()
+    }
+  })
+
+  it("allows explicit password fallback after device cancellation without retrying enrollment", async () => {
+    const owner = join({
+      enroll: vi.fn(async () => {
+        throw new Error("Device cancelled")
+      }),
+    })
+    try {
+      owner.open("a", null, link("a").enrollment)
+      await ready(owner)
+      owner.actor.send({ type: "SESSION", pending: false, session: null })
+      owner.actor.send(enroll())
+      await vi.waitFor(() =>
+        expect(owner.actor.getSnapshot().context.error).toBe("Device cancelled")
+      )
+      owner.actor.send({ type: "TOGGLE_PASSWORD" })
+      owner.actor.send(enroll())
+      const password = Redacted.make("synthetic password")
+      owner.actor.send({
+        type: "COMMAND",
+        command: { kind: "signup", name: "Alex", password },
+      })
+      await vi.waitFor(() => expect(owner.ports.refresh).toHaveBeenCalledOnce())
+      expect(owner.ports.enroll).toHaveBeenCalledOnce()
+      expect(owner.ports.change).toHaveBeenCalledExactlyOnceWith(
+        invitation("a"),
+        { kind: "signup", name: "Alex", password },
+        expect.any(AbortSignal)
+      )
+      expect(owner.ports.joined).not.toHaveBeenCalled()
+    } finally {
+      await owner.close()
+    }
+  })
+
+  it.each(["replacement", "unmount"])(
+    "aborts and joins a held enrollment on %s",
+    async (event) => {
+      const held = gate<void>()
+      const entered = gate<AbortSignal>()
+      const owner = join({
+        enroll: vi.fn((_input, signal) => {
+          entered.resolve(signal)
+          return held.promise
+        }),
+      })
+      const source = link("a")
+      try {
+        owner.open("a", null, source.enrollment)
+        await ready(owner)
+        owner.actor.send({ type: "SESSION", pending: false, session: null })
+        owner.actor.send(enroll())
+        const signal = await entered.promise
+        if (event === "replacement") owner.open("b", null, link("b").enrollment)
+        else owner.revoke()
+        expect(signal.aborted).toBe(true)
+        expect(() => Redacted.value(source.enrollment!.proof)).toThrow()
+        await tick()
+        expect(owner.ports.preview).toHaveBeenCalledOnce()
+        held.resolve()
+        if (event === "replacement") {
+          await ready(owner)
+          expect(owner.actor.getSnapshot().context.source.id).toBe("b")
+          owner.actor.send(enroll(1))
+          await tick()
+          expect(owner.ports.enroll).toHaveBeenCalledOnce()
+          expect(
+            Redacted.value(owner.actor.getSnapshot().context.source.proof!)
+          ).toBe("proof-b")
+        }
+      } finally {
+        held.resolve()
+        await owner.close()
+      }
+      expect(owner.ports.refresh).not.toHaveBeenCalled()
+      expect(owner.ports.joined).not.toHaveBeenCalled()
+    }
+  )
   it("retries only one temporary preview and never repeats verification", async () => {
     const preview = vi
       .fn()

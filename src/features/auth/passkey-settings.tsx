@@ -208,8 +208,8 @@ export function PasskeySettings(props: Props) {
           </Button>
         </div>
         <p className="text-sm leading-6 text-muted-foreground">
-          Sign in with your fingerprint, face or device PIN. Your password
-          remains available.
+          Sign in with your fingerprint, face or device PIN. You can add a
+          second passkey on another device.
         </p>
       </header>
       {loading && <DataLoading loading={!error} label="Loading passkeys" />}
@@ -328,8 +328,8 @@ function PasskeyEditor({ view }: { view: View }) {
         Remove “{editor.key.name || "Passkey"}”?
       </h3>
       <p className="text-sm leading-6 text-muted-foreground">
-        You won’t be able to sign in with this passkey. Your password and other
-        passkeys remain available. Existing browsers stay signed in.
+        You won’t be able to sign in with this passkey. Existing browsers stay
+        signed in. If you have no password, add a replacement first.
       </p>
       <div className="flex flex-wrap justify-end gap-3">
         <Button

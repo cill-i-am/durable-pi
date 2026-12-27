@@ -8,17 +8,21 @@ import {
 } from "@workspace/ui/components/field"
 import { Input } from "@workspace/ui/components/input"
 import { Effect, Fiber, Redacted, Schema } from "effect"
-import { Check, LockKeyhole } from "lucide-react"
+import { Check, KeyRound, LockKeyhole } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import type { SnapshotFrom } from "xstate"
 
 import { authClient } from "@/auth/client"
+import { enrollPasskey } from "@/auth/enroll"
 import { InvitationPreview } from "@/family/contracts"
 import { AuthFrame } from "@/features/auth/auth-frame"
-import { PasskeySignIn } from "@/features/auth/passkey-sign-in"
+import {
+  PasskeySignIn,
+  supportsPasskeys,
+} from "@/features/auth/passkey-sign-in"
 import { api, ApiError } from "@/http/client"
 
-import { makeFamilyJoin } from "./family-join-owner"
+import { makeFamilyJoin, readJoinLink } from "./family-join-owner"
 import {
   familyJoinMachine,
   type JoinCommand,
@@ -121,6 +125,7 @@ function useJoinFlow() {
               : null
           },
           refresh: () => latest.current.refetch(),
+          enroll: enrollPasskey,
           change: async (invitation, command) => {
             const result =
               command.kind === "signin"
@@ -177,21 +182,12 @@ function useJoinFlow() {
           if (mounted) setSnapshot(state)
         })
         function open() {
-          const hash = new URLSearchParams(window.location.hash.slice(1))
-          const token = hash.get("token")
-          const id = hash.get("invitation") || record.restore()
-          if (id) {
-            hash.set("invitation", id)
-            record.remember(id)
-          }
-          hash.delete("token")
-          window.history.replaceState(
-            null,
-            "",
-            `/join${hash.size ? `#${hash}` : ""}`
-          )
+          const link = readJoinLink(window.location.hash, record.restore)
+          window.history.replaceState(null, "", link.href)
+          if (link.id) record.remember(link.id)
+          setName("")
           setPassword("")
-          value.open(id, token)
+          value.open(link.id, link.token, link.enrollment)
         }
         open()
         window.addEventListener("hashchange", open)
@@ -226,6 +222,10 @@ function useJoinFlow() {
   function dispatchCommand(command: JoinCommand) {
     owner.current?.actor.send({ type: "COMMAND", command })
   }
+  function enroll(event: React.SubmitEvent<HTMLFormElement>) {
+    event.preventDefault()
+    dispatchCommand({ kind: "enroll", generation, name: name.trim() })
+  }
   function submit(event: React.SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
     const secret = Redacted.make(password)
@@ -242,6 +242,10 @@ function useJoinFlow() {
     error,
     pending,
     signin,
+    generation,
+    hasProof: !!snapshot?.context.source.proof,
+    passwordSignup: snapshot?.context.passwordSignup ?? false,
+    enroll,
     name,
     password,
     notice,
@@ -257,6 +261,10 @@ function useJoinFlow() {
     toggleSignin: () => {
       setPassword("")
       owner.current?.actor.send({ type: "TOGGLE" })
+    },
+    togglePassword: () => {
+      setPassword("")
+      owner.current?.actor.send({ type: "TOGGLE_PASSWORD" })
     },
     retry: () => owner.current?.actor.send({ type: "RETRY" }),
     step: joinStep(
@@ -422,13 +430,29 @@ function JoinContent({ flow }: { flow: ReturnType<typeof useJoinFlow> }) {
   }
 }
 function JoinAccount({ flow }: { flow: ReturnType<typeof useJoinFlow> }) {
-  const { invitation, signin, name, password, pending } = flow
+  const { invitation, signin, name, pending } = flow
+  const available = supportsPasskeys()
+  const canEnroll = !signin && flow.hasProof && available
+  const passkey = canEnroll && !flow.passwordSignup
   return (
     <>
       <div className="family-entry-email">
         Invited email<strong>{invitation?.email}</strong>
       </div>
-      <form onSubmit={flow.submit}>
+      {signin && (
+        <PasskeySignIn
+          key={flow.generation}
+          disabled={pending}
+          onBusyChange={flow.setPending}
+          onSignedIn={flow.refetch}
+        />
+      )}
+      {!signin && flow.hasProof && !available && (
+        <p className="family-entry-description">
+          Passkeys aren’t supported here. Use a password to create your account.
+        </p>
+      )}
+      <form onSubmit={passkey ? flow.enroll : flow.submit}>
         <FieldGroup>
           {!signin && (
             <Field>
@@ -437,6 +461,7 @@ function JoinAccount({ flow }: { flow: ReturnType<typeof useJoinFlow> }) {
                 id="join-name"
                 autoComplete="name"
                 required
+                pattern=".*\S.*"
                 maxLength={80}
                 value={name}
                 disabled={pending}
@@ -444,37 +469,27 @@ function JoinAccount({ flow }: { flow: ReturnType<typeof useJoinFlow> }) {
               />
             </Field>
           )}
-          <Field>
-            <FieldLabel htmlFor="join-password">
-              {signin ? "Password" : "Create a password"}
-            </FieldLabel>
-            <Input
-              id="join-password"
-              type="password"
-              autoComplete={signin ? "current-password" : "new-password"}
-              required
-              minLength={signin ? undefined : 12}
-              maxLength={128}
-              value={password}
-              disabled={pending}
-              onChange={(event) => flow.setPassword(event.target.value)}
-            />
-            {!signin && (
-              <FieldDescription>At least 12 characters.</FieldDescription>
-            )}
-          </Field>
-          <Button type="submit" aria-busy={pending} disabled={pending}>
-            {pending ? "Continuing…" : signin ? "Sign in" : "Create account"}
-          </Button>
+          {passkey ? (
+            <Button type="submit" aria-busy={pending} disabled={pending}>
+              <KeyRound data-icon="inline-start" />
+              {pending
+                ? "Waiting for your device…"
+                : "Create account with a passkey"}
+            </Button>
+          ) : (
+            <JoinPassword flow={flow} secondary={signin && available} />
+          )}
         </FieldGroup>
       </form>
-      {signin && (
-        <PasskeySignIn
-          key={invitation?.id}
+      {canEnroll && (
+        <Button
+          type="button"
+          variant="link"
           disabled={pending}
-          onBusyChange={flow.setPending}
-          onSignedIn={flow.refetch}
-        />
+          onClick={flow.togglePassword}
+        >
+          {passkey ? "Use a password instead" : "Use a passkey instead"}
+        </Button>
       )}
       {signin && (
         <a
@@ -490,6 +505,46 @@ function JoinAccount({ flow }: { flow: ReturnType<typeof useJoinFlow> }) {
           {signin ? "Create an account" : "Sign in"}
         </Button>
       </p>
+    </>
+  )
+}
+function JoinPassword({
+  flow,
+  secondary,
+}: {
+  flow: ReturnType<typeof useJoinFlow>
+  secondary: boolean
+}) {
+  const { signin, pending } = flow
+  return (
+    <>
+      <Field>
+        <FieldLabel htmlFor="join-password">
+          {signin ? "Password" : "Create a password"}
+        </FieldLabel>
+        <Input
+          id="join-password"
+          type="password"
+          autoComplete={signin ? "current-password" : "new-password"}
+          required
+          minLength={signin ? undefined : 12}
+          maxLength={128}
+          value={flow.password}
+          disabled={pending}
+          onChange={(event) => flow.setPassword(event.target.value)}
+        />
+        {!signin && (
+          <FieldDescription>At least 12 characters.</FieldDescription>
+        )}
+      </Field>
+      <Button
+        type="submit"
+        variant={secondary ? "outline" : "default"}
+        aria-busy={pending}
+        disabled={pending}
+      >
+        {pending ? "Continuing…" : signin ? "Sign in" : "Create account"}
+      </Button>
     </>
   )
 }

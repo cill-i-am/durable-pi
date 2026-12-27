@@ -6,6 +6,7 @@ import { Schema } from "effect"
 import type { WebsiteEnv } from "../../../stacks/resources/website"
 import { FAMILY_ID } from "../contracts"
 import type { FamilyDirectory } from "./directory"
+import { INVITATION_SECONDS, issueEnrollmentProof } from "./enrollment-proof"
 import { invitationEmail } from "./mail"
 
 const ownerPaths = new Set([
@@ -70,7 +71,7 @@ export async function guardFamilyAuth(
 }
 
 export function familyOrganization(
-  env: Pick<WebsiteEnv, "AUTH_EMAIL" | "APP_URL">,
+  env: Pick<WebsiteEnv, "AUTH_EMAIL" | "APP_URL" | "BETTER_AUTH_SECRET">,
   family?: FamilyDirectory,
   onMemberRemoved?: (id: string) => Promise<void>,
   onDelivery?: (id: string, delivery: "sent" | "failed") => void
@@ -78,20 +79,28 @@ export function familyOrganization(
   return organization({
     allowUserToCreateOrganization: false,
     disableOrganizationDeletion: true,
-    invitationExpiresIn: 60 * 60 * 24 * 7,
+    invitationExpiresIn: INVITATION_SECONDS,
     requireEmailVerificationOnInvitation: true,
     sendInvitationEmail: async (data) => {
       // Better Auth intentionally absorbs mail errors. Persist the receipt and
       // let our after hook report failure without losing the pending invite.
       let delivery: "sent" | "failed" = "sent"
       try {
+        const proof = await issueEnrollmentProof(
+          env.BETTER_AUTH_SECRET,
+          env.APP_URL,
+          data.id,
+          data.email,
+          data.invitation.expiresAt
+        )
         await env.AUTH_EMAIL.send(
           invitationEmail(
             env.APP_URL,
             data.id,
             data.email,
             data.inviter.user.name,
-            data.organization.name
+            data.organization.name,
+            proof
           )
         )
       } catch {

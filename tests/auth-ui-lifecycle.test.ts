@@ -13,7 +13,9 @@ import {
 import { TestClock } from "effect/testing"
 import { afterEach, describe, expect, vi } from "vitest"
 
+import { enrollPasskey } from "@/auth/enroll"
 import { AuthIssue } from "@/features/auth/auth-contracts"
+import { entryRequest } from "@/features/auth/auth-entry"
 import {
   authEntryMachine,
   type EntryRequest,
@@ -36,6 +38,8 @@ import {
 } from "@/features/auth/security.machine"
 import { nativeOperation } from "@/shared/interop"
 
+vi.mock("@/auth/enroll", () => ({ enrollPasskey: vi.fn() }))
+
 class NativeRequestId extends Context.Service<NativeRequestId, string>()(
   "AuthUiNativeRequestId"
 ) {}
@@ -52,9 +56,203 @@ const session = (id: string): BrowserSession => ({
   expiresAt: new Date(10000),
   userAgent: "Fixture",
 })
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.mocked(enrollPasskey).mockReset()
+})
 
 describe("Auth admission, challenges, and owned resources", () => {
+  it.effect(
+    "admits only one sign-in method and leaves password sign-in available after a cancelled passkey",
+    () =>
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>()
+        const release = yield* Deferred.make<void, AuthIssue>()
+        const calls: EntryRequest[] = []
+        const actor = yield* createEffectActor(
+          authEntryMachine({
+            request: (input) =>
+              Effect.gen(function* () {
+                calls.push(input)
+                if (input.kind === "passkey") {
+                  yield* Deferred.succeed(started, undefined)
+                  yield* Deferred.await(release)
+                }
+              }),
+            completed: () => Effect.void,
+          }),
+          { input: { kind: "login", error: "" } }
+        )
+        const password = secret({
+          email: "fixture@example.invalid",
+          password: "fixture-password",
+        })
+        yield* send(actor, { type: "SIGN_IN_WITH_PASSKEY" })
+        yield* Deferred.await(started)
+        yield* send(actor, { type: "SUBMIT", secret: password })
+        yield* send(actor, { type: "SIGN_IN_WITH_PASSKEY" })
+        yield* send(actor, { type: "MODE", kind: "setup-passkey" })
+        yield* Deferred.fail(
+          release,
+          new AuthIssue({
+            code: "AUTH_CANCELLED",
+            message: "Device confirmation cancelled.",
+          })
+        )
+        yield* waitFor(actor, (state) => !!state.context.error)
+        expect(calls.map((call) => call.kind)).toEqual(["passkey"])
+        expect(Redacted.value(calls[0]!.secret)).toEqual({})
+        expect(actor.getSnapshot().context.kind).toBe("login")
+        yield* send(actor, { type: "SUBMIT", secret: password })
+        yield* waitFor(
+          actor,
+          (state) => state.matches("form") && !state.context.error
+        )
+        expect(calls.map((call) => call.kind)).toEqual(["passkey", "login"])
+        expect(calls[1]?.secret).toBe(password)
+      }).pipe(Effect.scoped)
+  )
+
+  it.effect(
+    "enrolls the owner with a name and setup key only, with no password write or password receipt",
+    () =>
+      Effect.gen(function* () {
+        const legacy = vi.fn()
+        vi.stubGlobal("fetch", legacy)
+        vi.mocked(enrollPasskey).mockResolvedValueOnce(undefined)
+        const actor = yield* createEffectActor(
+          authEntryMachine({
+            request: entryRequest,
+            completed: () => Effect.void,
+          }),
+          { input: { kind: "setup-passkey", error: "" } }
+        )
+        const setupToken = "synthetic-setup-key"
+        yield* send(actor, {
+          type: "SUBMIT",
+          secret: secret({ name: "  ", setupToken }),
+        })
+        yield* waitFor(actor, (state) => !!state.context.error)
+        expect(enrollPasskey).not.toHaveBeenCalled()
+        yield* send(actor, {
+          type: "SUBMIT",
+          secret: secret({ name: " Ada ", setupToken }),
+        })
+        const done = yield* waitFor(
+          actor,
+          (state) => state.context.kind === "login"
+        )
+        expect(enrollPasskey).toHaveBeenCalledExactlyOnceWith(
+          { kind: "owner", name: "Ada", setupToken },
+          expect.any(AbortSignal)
+        )
+        expect(legacy).not.toHaveBeenCalled()
+        expect(done.context.request).toBeNull()
+        expect(done.context.notice).toBe("")
+        expect(done.context.error).toBe("")
+      }).pipe(Effect.scoped)
+  )
+
+  it.effect(
+    "aborts owner enrollment and joins the device request even when it settles late",
+    () =>
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>()
+        const aborted = yield* Deferred.make<void>()
+        let settle!: () => void
+        vi.mocked(enrollPasskey).mockImplementationOnce(
+          (_, signal) =>
+            new Promise<void>((resolve) => {
+              settle = resolve
+              signal.addEventListener(
+                "abort",
+                () => Effect.runSync(Deferred.succeed(aborted, undefined)),
+                { once: true }
+              )
+              Effect.runSync(Deferred.succeed(started, undefined))
+            })
+        )
+        const enrollment = yield* entryRequest({
+          kind: "setup-passkey",
+          secret: secret({ name: "Ada", setupToken: "synthetic-setup-key" }),
+        }).pipe(Effect.forkChild)
+        yield* Deferred.await(started)
+        const stopping = yield* Fiber.interrupt(enrollment).pipe(
+          Effect.forkChild
+        )
+        yield* Deferred.await(aborted)
+        expect(stopping.pollUnsafe()).toBeUndefined()
+        settle()
+        yield* Fiber.join(stopping)
+        const exit = yield* Fiber.await(enrollment)
+        expect(
+          Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)
+        ).toBe(true)
+      })
+  )
+
+  it.effect(
+    "locks owner enrollment, redacts the key on failure and requires explicit password fallback",
+    () =>
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>()
+        let reject!: (error: Error) => void
+        vi.mocked(enrollPasskey).mockImplementationOnce(
+          () =>
+            new Promise<void>((_, fail) => {
+              reject = fail
+              Effect.runSync(Deferred.succeed(started, undefined))
+            })
+        )
+        const legacy = vi.fn(async () => Response.json({ ok: true }))
+        vi.stubGlobal("fetch", legacy)
+        const actor = yield* createEffectActor(
+          authEntryMachine({
+            request: entryRequest,
+            completed: () => Effect.void,
+          }),
+          { input: { kind: "setup-passkey", error: "" } }
+        )
+        const setupToken = "synthetic-setup-key"
+        const owner = { name: "Ada", setupToken }
+        yield* send(actor, { type: "SUBMIT", secret: secret(owner) })
+        yield* Deferred.await(started)
+        yield* send(actor, { type: "MODE", kind: "setup" })
+        yield* send(actor, { type: "SUBMIT", secret: secret(owner) })
+        expect(JSON.stringify(actor.getSnapshot().context)).not.toContain(
+          setupToken
+        )
+        reject(new Error(`Unexpected rejection for ${setupToken}`))
+        const failed = yield* waitFor(actor, (state) => !!state.context.error)
+        expect(failed.context.kind).toBe("setup-passkey")
+        expect(failed.context.request).toBeNull()
+        expect(JSON.stringify(failed.context)).not.toContain(setupToken)
+        expect(legacy).not.toHaveBeenCalled()
+        expect(enrollPasskey).toHaveBeenCalledTimes(1)
+        const password = "fixture-password"
+        yield* send(actor, { type: "MODE", kind: "setup" })
+        yield* send(actor, {
+          type: "SUBMIT",
+          secret: secret({ ...owner, password }),
+        })
+        const done = yield* waitFor(
+          actor,
+          (state) => state.context.kind === "login"
+        )
+        expect(legacy).toHaveBeenCalledExactlyOnceWith("/api/setup", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-setup-token": setupToken,
+          },
+          body: JSON.stringify({ name: owner.name, password }),
+          signal: expect.any(AbortSignal),
+        })
+        expect(done.context.notice).toContain("owner email and password")
+        expect(done.context.request).toBeNull()
+      }).pipe(Effect.scoped)
+  )
+
   it.effect(
     "admits one immutable challenge, rejects mode changes while pending, and retries only explicitly",
     () =>

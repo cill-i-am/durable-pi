@@ -24,6 +24,10 @@ test("auth mode changes focus their heading before the new form", async ({
     page.getByRole("heading", { name: "Welcome back", exact: true })
   ).toBeFocused()
   await page.keyboard.press("Tab")
+  await expect(
+    page.getByRole("button", { name: "Sign in with a passkey", exact: true })
+  ).toBeFocused()
+  await page.keyboard.press("Tab")
   await expect(page.getByLabel("Email", { exact: true })).toBeFocused()
   await page.goto("/two-factor?returnTo=%2Fagents")
   await page
@@ -62,6 +66,11 @@ test("password visibility keeps its value and a full mobile touch target", async
     const target = (await show.boundingBox())!
     expect(target.width).toBeGreaterThanOrEqual(isMobile ? 44 : 24)
     expect(target.height).toBeGreaterThanOrEqual(isMobile ? 44 : 24)
+    expect(
+      await page
+        .locator(".auth-entry-panel")
+        .evaluate((panel) => panel.scrollWidth <= panel.clientWidth)
+    ).toBe(true)
     await show.click()
     await expect(field).toHaveAttribute("type", "text")
     await expect(field).toHaveValue(password)
@@ -106,12 +115,25 @@ test("owner setup keeps its request locked and returns to sign-in without retain
   await page
     .getByLabel("Setup key", { exact: true })
     .fill("synthetic-setup-key")
+  await expect(
+    page.getByRole("button", {
+      name: "Create account with a passkey",
+      exact: true,
+    })
+  ).toBeEnabled()
+  await expect(page.getByLabel("Password", { exact: true })).toHaveCount(0)
+  await page
+    .getByRole("button", { name: "Use a password instead", exact: true })
+    .click()
   await page.getByLabel("Password", { exact: true }).fill(password)
   await page
     .getByRole("button", { name: "Create owner account", exact: true })
     .click()
   await expect.poll(() => writes.length).toBe(1)
   await expect(page.getByLabel("Setup key", { exact: true })).toBeDisabled()
+  await expect(
+    page.getByRole("button", { name: "Use a passkey instead", exact: true })
+  ).toBeDisabled()
   await expect(
     page.getByRole("button", { name: "Back to sign in", exact: true })
   ).toBeDisabled()
@@ -120,6 +142,7 @@ test("owner setup keeps its request locked and returns to sign-in without retain
     page.getByRole("heading", { name: "Welcome back", exact: true })
   ).toBeVisible()
   await expect(page.getByLabel("Setup key", { exact: true })).toHaveCount(0)
+  await expect(page.getByLabel("Password", { exact: true })).toHaveValue("")
   expect(writes).toEqual([
     { token: "synthetic-setup-key", body: { name: "Fixture owner", password } },
   ])
@@ -269,6 +292,25 @@ test("unsupported passkeys leave password sign-in available", async ({
       { exact: true }
     )
   ).toBeVisible()
+  await page
+    .getByRole("button", {
+      name: "First time? Set up your account",
+      exact: true,
+    })
+    .click()
+  await expect(page.getByLabel("Password", { exact: true })).toBeEnabled()
+  await expect(
+    page.getByRole("button", { name: "Create owner account", exact: true })
+  ).toBeEnabled()
+  await expect(
+    page.getByRole("button", {
+      name: "Create account with a passkey",
+      exact: true,
+    })
+  ).toHaveCount(0)
+  await page
+    .getByRole("button", { name: "Back to sign in", exact: true })
+    .click()
   await page
     .getByLabel("Email", { exact: true })
     .fill("browser-smoke@example.invalid")
