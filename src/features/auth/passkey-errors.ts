@@ -17,6 +17,8 @@ export function passkeyErrorCode(error: unknown) {
 
 export function passkeyError(error: unknown) {
   switch (passkeyErrorCode(error)) {
+    case "PASSKEY_REPLACEMENT_REQUIRED":
+      return "Add a new passkey before removing this one so you can still sign in."
     case "SESSION_NOT_FRESH":
       return "Sign out and sign in again before adding a passkey."
     case "UNAUTHORIZED":

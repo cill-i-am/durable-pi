@@ -12,12 +12,16 @@ export function responseCookies(response: Response) {
     .map((cookie) => cookie.split(";")[0])
     .join("; ")
 }
-export async function passkeyFixture(origin = "http://localhost:1337") {
+export function passkeyDatabase() {
   const sql = new DatabaseSync(":memory:")
   for (const directory of readdirSync("migrations/auth").sort())
     sql.exec(readFileSync(`migrations/auth/${directory}/migration.sql`, "utf8"))
+  return { sql, DB: d1(sql) }
+}
+export async function passkeyFixture(origin = "http://localhost:1337") {
+  const { sql, DB } = passkeyDatabase()
   const env: AuthEnv = {
-    DB: d1(sql),
+    DB,
     APP_URL: origin,
     OWNER_EMAIL: passkeyOwnerEmail,
     BETTER_AUTH_SECRET:

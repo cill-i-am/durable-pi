@@ -14,6 +14,7 @@ import {
 import { verificationEmail } from "../family/adapters/mail"
 import { nativeOperation } from "../shared/interop"
 import { OwnerSessionUnavailable, ownerSession } from "./owner-session"
+import { firstPasskey, type PasskeyEnrollment } from "./passkey-enrollment"
 import { accountPasskeys, guardPasskeyAuth } from "./passkeys"
 import { passwordResetEmail, PASSWORD_RESET_SECONDS } from "./password-email"
 import * as schema from "./schema"
@@ -26,6 +27,53 @@ export type AgentPrincipal = typeof schema.user.$inferSelect
 
 export function createAuth(
   env: AuthEnv,
+  allowOwnerSetup = false,
+  backgroundTask?: (task: Promise<unknown>) => void,
+  principal?: AgentPrincipal
+) {
+  return configuredAuth(
+    env,
+    undefined,
+    allowOwnerSetup,
+    backgroundTask,
+    principal
+  )
+}
+
+export async function handleAuthRequest(
+  request: Request,
+  env: AuthEnv & { SETUP_TOKEN: string }
+): Promise<Response> {
+  const first = request.headers.has("x-pi-enrollment")
+  const enrollment = first
+    ? firstPasskey(request, env, () =>
+        matchesSecret(
+          request.headers.get("x-setup-token") ?? "",
+          env.SETUP_TOKEN
+        )
+      )
+    : undefined
+  const response =
+    request.method === "POST" && !sameOrigin(request, env.APP_URL)
+      ? Response.json({ error: "Untrusted origin" }, { status: 403 })
+      : first && !enrollment
+        ? Response.json(
+            {
+              code: "PASSKEY_ENROLLMENT_DENIED",
+              message: "Invalid enrollment request.",
+            },
+            { status: 403 }
+          )
+        : await configuredAuth(env, enrollment).handler(request)
+  response.headers.set("Cache-Control", "private, no-store")
+  response.headers.set("Pragma", "no-cache")
+  response.headers.set("X-Content-Type-Options", "nosniff")
+  return response
+}
+
+function configuredAuth(
+  env: AuthEnv,
+  enrollment: PasskeyEnrollment | undefined,
   allowOwnerSetup = false,
   backgroundTask?: (task: Promise<unknown>) => void,
   principal?: AgentPrincipal
@@ -48,7 +96,8 @@ export function createAuth(
         if (!response.ok)
           throw new Error("Family suspension notification failed")
       },
-      principal
+      principal,
+      enrollment
     ),
     database: drizzleAdapter(drizzle(env.DB), { provider: "sqlite", schema }),
   })
@@ -63,7 +112,8 @@ export function authOptions(
   backgroundTask?: (task: Promise<unknown>) => void,
   family?: FamilyDirectory,
   onMemberRemoved?: (id: string) => Promise<void>,
-  principal?: AgentPrincipal
+  principal?: AgentPrincipal,
+  enrollment?: PasskeyEnrollment
 ) {
   const verificationDeliveryFailures = new Set<string>()
   const invitationDeliveryFailures = new Set<string>()
@@ -73,7 +123,7 @@ export function authOptions(
     baseURL: env.APP_URL,
     trustedOrigins: [env.APP_URL],
     plugins: [
-      accountPasskeys(env.APP_URL),
+      accountPasskeys(env.APP_URL, enrollment),
       familyOrganization(env, family, onMemberRemoved, (id, delivery) => {
         if (delivery === "failed") invitationDeliveryFailures.add(id)
         else invitationDeliveryFailures.delete(id)
@@ -106,7 +156,7 @@ export function authOptions(
           throw new APIError("FORBIDDEN", {
             message: "Family access is unavailable.",
           })
-        await guardPasskeyAuth(ctx, family, !!principal)
+        await guardPasskeyAuth(ctx, family, !!principal, enrollment)
         if (
           ctx.path.startsWith("/two-factor/") &&
           Schema.is(Schema.Struct({ trustDevice: Schema.Literal(true) }))(
@@ -246,8 +296,12 @@ export function authOptions(
       user: {
         create: {
           before: async (data, ctx) => {
+            const firstPasskeyVerified =
+              ctx?.path === "/passkey/verify-registration" &&
+              enrollment?.allowsCreation(data.email)
+            if (enrollment && !firstPasskeyVerified) return false
             const owner =
-              allowOwnerSetup &&
+              (allowOwnerSetup || firstPasskeyVerified) &&
               data.email.toLowerCase() === env.OWNER_EMAIL.toLowerCase()
             const id = ctx?.headers?.get("x-family-invitation")
             if (

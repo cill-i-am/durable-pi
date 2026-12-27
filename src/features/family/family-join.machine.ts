@@ -11,6 +11,7 @@ export const JoinSource = Schema.Struct({
   generation: Schema.Number,
   id: Schema.NullOr(Schema.String),
   token: Schema.NullOr(secret),
+  proof: Schema.NullOr(secret),
 })
 export type JoinSource = typeof JoinSource.Type
 export const JoinInvitation = Schema.Struct({
@@ -25,6 +26,11 @@ export const JoinSession = Schema.Struct({
 export type JoinSession = typeof JoinSession.Type
 export const JoinCommand = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("signin"), password: secret }),
+  Schema.Struct({
+    kind: Schema.Literal("enroll"),
+    name: Schema.String,
+    generation: Schema.Number,
+  }),
   Schema.Struct({
     kind: Schema.Literal("signup"),
     password: secret,
@@ -48,6 +54,7 @@ const contextSchema = Schema.Struct({
   error: Schema.String,
   notice: Schema.String,
   signin: Schema.Boolean,
+  passwordSignup: Schema.Boolean,
   reads: Schema.Number,
   accepted: Schema.Boolean,
 })
@@ -60,6 +67,7 @@ const empty = (source: JoinSource) => ({
   error: "",
   notice: "",
   signin: !!source.token,
+  passwordSignup: false,
   reads: 0,
   accepted: false,
 })
@@ -76,16 +84,31 @@ function advance(
     : { target, context: { ...context, ...patch } }
 }
 export function joinAllowed(
-  command: JoinCommand["kind"],
+  command: JoinCommand,
   invitation: JoinInvitation | null,
-  session: JoinSession | null
+  session: JoinSession | null,
+  source: JoinSource
 ) {
-  if (!invitation || invitation.status !== "pending") return false
-  if (command === "signin" || command === "signup") return session === null
-  if (command === "switch") return session !== null
+  if (
+    !invitation ||
+    invitation.status !== "pending" ||
+    invitation.id !== source.id
+  )
+    return false
+  if (command.kind === "enroll")
+    return (
+      session === null &&
+      source.proof !== null &&
+      command.generation === source.generation &&
+      command.name.trim().length > 0 &&
+      command.name.length <= 80
+    )
+  if (command.kind === "signin" || command.kind === "signup")
+    return session === null
+  if (command.kind === "switch") return session !== null
   return (
     session?.email.toLowerCase() === invitation.email.toLowerCase() &&
-    (command === "accept" ? session.verified : !session.verified)
+    (command.kind === "accept" ? session.verified : !session.verified)
   )
 }
 export function familyJoinMachine(ports: {
@@ -116,6 +139,7 @@ export function familyJoinMachine(ports: {
         COMMAND: Schema.Struct({ command: JoinCommand }),
         RETRY: Schema.Struct({}),
         TOGGLE: Schema.Struct({}),
+        TOGGLE_PASSWORD: Schema.Struct({}),
         SIGNED_IN: Schema.Struct({ generation: Schema.Number }),
         EXTERNAL: Schema.Struct({
           generation: Schema.Number,
@@ -159,7 +183,7 @@ export function familyJoinMachine(ports: {
     id: "family-join",
     initial: "empty",
     context: {
-      ...empty({ generation: 0, id: null, token: null }),
+      ...empty({ generation: 0, id: null, token: null, proof: null }),
       session: null,
       sessionPending: true,
     },
@@ -273,6 +297,11 @@ export function familyJoinMachine(ports: {
                     error: event.output.error,
                   })
                 return advance(context, "changedSession", {
+                  source:
+                    context.command?.kind === "switch"
+                      ? context.source
+                      : { ...context.source, proof: null },
+                  signin: context.command?.kind === "enroll" || context.signin,
                   accepted: context.command?.kind === "accept",
                   notice:
                     context.command?.kind === "resend"
@@ -319,7 +348,14 @@ export function familyJoinMachine(ports: {
         on: {
           COMMAND: ({ context, event }) =>
             !context.sessionPending &&
-            joinAllowed(event.command.kind, context.invitation, context.session)
+            (event.command.kind !== "enroll" ||
+              (!context.signin && !context.passwordSignup)) &&
+            joinAllowed(
+              event.command,
+              context.invitation,
+              context.session,
+              context.source
+            )
               ? {
                   target: "working.change",
                   context: {
@@ -331,8 +367,23 @@ export function familyJoinMachine(ports: {
                 }
               : {},
           TOGGLE: ({ context }) => ({
-            context: { ...context, signin: !context.signin, error: "" },
+            context: {
+              ...context,
+              signin: !context.signin,
+              passwordSignup: false,
+              error: "",
+            },
           }),
+          TOGGLE_PASSWORD: ({ context }) =>
+            !context.signin && context.source.proof && !context.session
+              ? {
+                  context: {
+                    ...context,
+                    passwordSignup: !context.passwordSignup,
+                    error: "",
+                  },
+                }
+              : {},
           EXTERNAL: ({ context, event }) =>
             event.generation === context.source.generation && event.busy
               ? { target: "external" }

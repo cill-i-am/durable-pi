@@ -13,6 +13,10 @@ import {
   passkeyOwnerEmail,
   passkeyPassword,
 } from "../tests/passkeys-fixture.ts"
+import {
+  checkPasskeyEnrollment,
+  rejectOwnerEnrollment,
+} from "./check-passkey-enrollment.mjs"
 
 // Run real browser WebAuthn ceremonies against the built website and native
 // Better Auth/D1 queries. Only unrelated agent/model transports are synthetic.
@@ -41,7 +45,8 @@ const server = createServer((req, res) => {
 await new Promise((done) => server.listen(0, "localhost", done))
 const origin = `http://localhost:${server.address().port}`
 const fixture = await passkeyFixture(origin)
-Object.assign(globalThis, { __piPasskeyTestEnv: fixture.env })
+const env = { ...fixture.env, SETUP_TOKEN: crypto.randomUUID() }
+Object.assign(globalThis, { __piPasskeyTestEnv: env })
 registerHooks({
   resolve(specifier, context, next) {
     if (specifier === "cloudflare:workers")
@@ -57,47 +62,21 @@ registerHooks({
   },
 })
 website = (await import("../dist/server/server.js")).default
+const errors = []
 let browser
 try {
   browser = await chromium.launch({ headless: true })
-  const context = await browser.newContext({
-    viewport: { width: 1440, height: 1000 },
-    serviceWorkers: "block",
+  const { context, page, cdp, authenticatorId } = await openBrowser({
+    width: 1440,
+    height: 1000,
   })
-  const errors = []
-  await context.route("**/*", async (route) => {
-    const url = new URL(route.request().url())
-    if (url.origin !== origin) {
-      errors.push("Unexpected external request")
-      return route.abort()
-    }
-    if (url.pathname.startsWith("/api/agent/"))
-      return agentFixture(route, url.pathname)
-    return route.continue()
-  })
-  const page = await context.newPage()
-  page.on("pageerror", (error) => errors.push(error.message))
-  const cdp = await context.newCDPSession(page)
-  await cdp.send("WebAuthn.enable")
-  const { authenticatorId } = await cdp.send(
-    "WebAuthn.addVirtualAuthenticator",
-    {
-      options: {
-        protocol: "ctap2",
-        transport: "internal",
-        hasResidentKey: true,
-        hasUserVerification: true,
-        isUserVerified: true,
-        automaticPresenceSimulation: true,
-      },
-    }
-  )
   await page.goto(origin + "/settings/security")
   await page.getByLabel("Email", { exact: true }).fill(passkeyOwnerEmail)
   await page.getByLabel("Password", { exact: true }).fill(passkeyPassword)
   await page.getByRole("button", { name: "Sign in", exact: true }).click()
   const security = page.locator('[data-settings-route="/settings/security"]')
   await expect(security).toBeVisible()
+  await rejectOwnerEnrollment(page, env.SETUP_TOKEN)
   await expect(
     security.getByText("No passkeys yet.", { exact: false })
   ).toBeVisible()
@@ -412,6 +391,8 @@ try {
     0
   )
   assert.notEqual(await session(page), null)
+  await context.close()
+  await checkPasskeyEnrollment({ env, openBrowser, signOut })
   assert.deepEqual(errors, [])
   assert.deepEqual(serverErrors, [])
   console.log(
@@ -425,6 +406,40 @@ try {
   delete globalThis.__piPasskeyTestEnv
 }
 
+async function openBrowser(viewport) {
+  const context = await browser.newContext({
+    viewport,
+    serviceWorkers: "block",
+  })
+  await context.route("**/*", async (route) => {
+    const url = new URL(route.request().url())
+    if (url.origin !== origin) {
+      errors.push("Unexpected external request")
+      return route.abort()
+    }
+    if (url.pathname.startsWith("/api/agent/"))
+      return agentFixture(route, url.pathname)
+    return route.continue()
+  })
+  const page = await context.newPage()
+  page.on("pageerror", (error) => errors.push(error.message))
+  const cdp = await context.newCDPSession(page)
+  await cdp.send("WebAuthn.enable")
+  const { authenticatorId } = await cdp.send(
+    "WebAuthn.addVirtualAuthenticator",
+    {
+      options: {
+        protocol: "ctap2",
+        transport: "internal",
+        hasResidentKey: true,
+        hasUserVerification: true,
+        isUserVerified: true,
+        automaticPresenceSimulation: true,
+      },
+    }
+  )
+  return { context, page, cdp, authenticatorId }
+}
 async function signOut(page) {
   await page.evaluate(() =>
     fetch("/api/auth/sign-out", {

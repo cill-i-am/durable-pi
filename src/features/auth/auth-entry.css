@@ -143,6 +143,10 @@
   height: 44px;
 }
 
+.auth-entry-panel [data-slot="input-group-addon"][data-align="inline-end"] {
+  margin-inline-end: 0;
+}
+
 @media (pointer: fine) and (min-width: 768px) {
   .auth-entry-panel :is([data-slot="input"], [data-slot="input-group"]) {
     height: 40px;

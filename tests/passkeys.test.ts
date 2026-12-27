@@ -15,6 +15,39 @@ async function fixture() {
   return f
 }
 
+it("keeps a usable passkey through concurrent owner and agent removals without a password", async () => {
+  const f = await fixture()
+  f.sql.prepare("DELETE FROM account WHERE userId=?").run(f.owner)
+  const old = f.seedKey(f.owner)
+  const remove = (id: string) =>
+    f.request("/passkey/delete-passkey", f.ownerCookie, { id })
+  const last = await remove(old)
+  expect(last.status).toBe(403)
+  expect(await last.json()).toMatchObject({
+    code: "PASSKEY_REPLACEMENT_REQUIRED",
+  })
+  const replacement = f.seedKey(f.owner)
+  f.sql.prepare("UPDATE passkey SET createdAt=? WHERE id=?").run(1, old)
+  const [http, agent] = await Promise.all([
+    remove(old),
+    Effect.runPromise(
+      Effect.flip(
+        passkeyAgentAction(f.env, f.owner, {
+          action: "remove",
+          id: replacement,
+        })
+      )
+    ),
+  ])
+  expect(http.ok).toBe(true)
+  expect(agent.message).toMatch(/Add a new passkey/)
+  expect(
+    f.sql.prepare("SELECT id FROM passkey WHERE userId=?").all(f.owner)
+  ).toMatchObject([{ id: replacement }])
+  expect((await remove(replacement)).status).toBe(403)
+  expect((await f.request("/get-session", f.ownerCookie)).ok).toBe(true)
+})
+
 it("requires a fresh, admitted browser session to register a passkey", async () => {
   const f = await fixture()
   expect((await f.request("/passkey/generate-register-options")).status).toBe(

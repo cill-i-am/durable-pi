@@ -30,10 +30,14 @@ export function invitationEmail(
   id: string,
   email: string,
   inviter: string,
-  family: string
+  family: string,
+  enrollmentProof?: string
 ) {
   const link = new URL("/join", appUrl)
-  link.hash = new URLSearchParams({ invitation: id }).toString()
+  link.hash = new URLSearchParams({
+    invitation: id,
+    ...(enrollmentProof ? { enroll: enrollmentProof } : {}),
+  }).toString()
   return message(
     email,
     `Join ${family} on Pi`,

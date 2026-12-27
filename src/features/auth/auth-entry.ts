@@ -3,7 +3,9 @@ import { Effect, Redacted } from "effect"
 import { useLayoutEffect, useRef } from "react"
 
 import { authClient } from "@/auth/client"
+import { enrollPasskey } from "@/auth/enroll"
 import { errorMessage } from "@/http/client"
+import { nativeOperation } from "@/shared/interop"
 
 import { AuthIssue } from "./auth-contracts"
 import {
@@ -19,6 +21,27 @@ const connection = "Could not connect. Check your connection and try again."
 export function entryRequest(input: EntryRequest) {
   return Effect.gen(function* () {
     const secret = Redacted.value(input.secret)
+    if (input.kind === "setup-passkey") {
+      return yield* nativeOperation(
+        (signal) =>
+          enrollPasskey(
+            {
+              kind: "owner",
+              name: secret.name!.trim(),
+              setupToken: secret.setupToken!,
+            },
+            signal
+          ),
+        (cause) =>
+          new AuthIssue({
+            message:
+              cause instanceof Error &&
+              !cause.message.includes(secret.setupToken!)
+                ? cause.message
+                : "Could not confirm your passkey. Try again or sign in.",
+          })
+      )
+    }
     if (input.kind === "setup") {
       const response = yield* authNative(
         (signal) =>

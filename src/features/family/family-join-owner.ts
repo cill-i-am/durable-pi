@@ -1,6 +1,8 @@
 import { createEffectActor } from "@xstate/effect"
 import { Effect, Redacted } from "effect"
 
+import type { enrollPasskey } from "@/auth/enroll"
+
 import {
   familyJoinMachine,
   joinAllowed,
@@ -12,15 +14,38 @@ import {
 } from "./family-join.machine"
 import { makeFamilyRequests } from "./family-requests"
 
+type Enrollment = { invitationId: string; proof: Redacted.Redacted<string> }
+
+/** A tab can restore an invitation ID for sign-in, never a proof for it. */
+export function readJoinLink(fragment: string, restore: () => string | null) {
+  const hash = new URLSearchParams(fragment.replace(/^#/, ""))
+  const ids = hash.getAll("invitation")
+  const explicit = ids.length === 1 ? ids[0] : null
+  const id = explicit || restore()
+  const token = hash.get("token")
+  const proofs = hash.getAll("enroll")
+  const enrollment =
+    explicit && !hash.has("token") && proofs.length === 1 && proofs[0]
+      ? { invitationId: explicit, proof: Redacted.make(proofs[0]) }
+      : null
+  return {
+    id,
+    token,
+    enrollment,
+    href: id ? `/join#${new URLSearchParams({ invitation: id })}` : "/join",
+  }
+}
+
 export function makeFamilyJoin(ports: {
   verify: (token: string, signal: AbortSignal) => Promise<void>
   locate: (signal: AbortSignal) => Promise<string>
   preview: (id: string, signal: AbortSignal) => Promise<JoinInvitation>
   refresh: () => Promise<unknown>
   session: () => JoinSession | null
+  enroll: typeof enrollPasskey
   change: (
     invitation: JoinInvitation,
-    command: JoinCommand,
+    command: Exclude<JoinCommand, { kind: "enroll" }>,
     signal: AbortSignal
   ) => Promise<void>
   joined: (id: string) => void
@@ -30,6 +55,12 @@ export function makeFamilyJoin(ports: {
     const requests = yield* makeFamilyRequests()
     let generation = 0
     let active: AbortController | undefined
+    let proof: Redacted.Redacted<string> | null = null
+    const clearProof = () => {
+      if (proof) Redacted.wipeUnsafe(proof)
+      proof = null
+    }
+    yield* Effect.addFinalizer(() => Effect.sync(clearProof))
     const current = (source: JoinSource) =>
       requests.active() && source.generation === generation
     const request = <T>(
@@ -94,26 +125,42 @@ export function makeFamilyJoin(ports: {
         change: (source, invitation, command) =>
           result(
             request(source, async (signal) => {
-              if (!joinAllowed(command.kind, invitation, ports.session()))
+              if (!joinAllowed(command, invitation, ports.session(), source))
                 throw new Error(
                   "Your account has changed. Check this invitation before continuing."
                 )
-              await ports.change(invitation, command, signal)
+              if (command.kind === "enroll")
+                await ports.enroll(
+                  {
+                    kind: "invitation",
+                    name: command.name.trim(),
+                    invitationId: invitation.id,
+                    proof: Redacted.value(source.proof!),
+                  },
+                  signal
+                )
+              else await ports.change(invitation, command, signal)
               if (
                 !current(source) ||
                 (command.kind === "accept" &&
-                  !joinAllowed("accept", invitation, ports.session()))
+                  !joinAllowed(command, invitation, ports.session(), source))
               )
                 throw new Error(
                   "Your account or invitation has changed. Check the current invitation before continuing."
                 )
+              if (command.kind !== "switch") clearProof()
             })
           ),
         joined: (source, invitation) =>
           Effect.sync(() => {
             if (
               !current(source) ||
-              !joinAllowed("accept", invitation, ports.session())
+              !joinAllowed(
+                { kind: "accept" },
+                invitation,
+                ports.session(),
+                source
+              )
             )
               return false
             ports.joined(source.id!)
@@ -126,16 +173,26 @@ export function makeFamilyJoin(ports: {
       revoke: () => {
         requests.revoke()
         active?.abort()
+        clearProof()
       },
-      open: (id: string | null, token: string | null) => {
+      open: (
+        id: string | null,
+        token: string | null,
+        enrollment: Enrollment | null = null
+      ) => {
+        if (!requests.active()) return
         generation++
         active?.abort()
+        clearProof()
+        if (id && !token && enrollment?.invitationId === id)
+          proof = enrollment.proof
         actor.send({
           type: "OPEN",
           source: {
             generation,
             id,
             token: token ? Redacted.make(token) : null,
+            proof,
           },
         })
       },
