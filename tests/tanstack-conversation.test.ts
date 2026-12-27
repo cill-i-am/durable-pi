@@ -77,6 +77,10 @@ function fixture(initial: ChatState = { ...metadata, turns: [base] }) {
       if (init?.method === "POST") return Response.json({ ok: true })
       return conversationEvents(
         {
+          snapshotSuffix:
+            new URL(String(url), "https://app.internal").searchParams.get(
+              "snapshotSuffix"
+            ) === "1",
           snapshot: () => Effect.sync(() => state),
           activeSession: () => Effect.succeed(undefined),
           watch: async () => {

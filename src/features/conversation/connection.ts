@@ -4,6 +4,7 @@ import {
 } from "@tanstack/ai-client"
 import { Cause, Schema } from "effect"
 
+import { snapshotDecoder } from "@/conversations/adapters/snapshot-codec"
 import { SendInput } from "@/conversations/contracts"
 import { api, agentUrl, ApiError } from "@/http/client"
 
@@ -25,8 +26,9 @@ export function conversationConnection(agentId: string) {
           let primary: unknown
           let denialCleanup: Cause.Cause<unknown> | undefined
           try {
-            yield* fetchServerSentEvents(
-              `${agentUrl(agentId, "events")}&protocol=tanstack`,
+            const decode = snapshotDecoder()
+            const events = fetchServerSentEvents(
+              `${agentUrl(agentId, "events")}&protocol=tanstack&snapshotSuffix=1`,
               {
                 // Application cursor/retry ownership stays in the connection machine.
                 reconnect: { maxAttempts: 0 },
@@ -63,6 +65,7 @@ export function conversationConnection(agentId: string) {
                 },
               }
             ).joinRun(agentId, owned)
+            for await (const event of events) yield decode(event)
           } catch (cause) {
             primary = denialCleanup ?? cause
             throw primary
