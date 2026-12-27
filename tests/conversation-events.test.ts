@@ -527,3 +527,78 @@ it("observes committed first text when Pi folds away the live partial, without c
     await reader.cancel()
   }
 })
+
+it("isolates concurrent active session snapshot dictionaries and releases cancelled watchers", async () => {
+  function active(agent: string) {
+    let listener!: Parameters<ConversationWatch["start"]>[0]
+    const native = watch()
+    let output = "initial"
+    const response = conversationEvents(
+      {
+        snapshotSuffix: true,
+        snapshot: () =>
+          Effect.sync(() => ({
+            ...initial,
+            turns: [
+              {
+                ...turn,
+                text: agent,
+                activity: [
+                  {
+                    id: "list",
+                    type: "tool" as const,
+                    name: "list",
+                    input: "{}",
+                    output,
+                    status: "running" as const,
+                  },
+                ],
+              },
+            ],
+          })),
+        activeSession: () => Effect.succeed(agent),
+        watch: async () => ({
+          ...native,
+          start: (next) => {
+            listener = next
+          },
+        }),
+        subscribe: () => () => {},
+      },
+      new AbortController().signal,
+      true
+    )
+    const reader = response.body!.getReader()
+    return {
+      reader,
+      stop: native.stop,
+      read: async () => new TextDecoder().decode((await reader.read()).value),
+      update: async (next: string) => {
+        output = next
+        await listener(
+          { kind: "value", value: native.value, ops: [], retired: false },
+          BACKGROUND_CONTEXT
+        )
+      },
+    }
+  }
+  const a = active("tenant-A"),
+    b = active("tenant-B")
+  expect(await a.read()).toContain("tenant-A")
+  expect(await b.read()).toContain("tenant-B")
+  await Promise.all([a.update("alpha"), b.update("beta")])
+  const [left, right] = await Promise.all([a.read(), b.read()])
+  expect(left).toContain("durable-pi.snapshot-suffix.v1")
+  expect(left).toContain("alpha")
+  expect(left).not.toContain("beta")
+  expect(right).toContain("durable-pi.snapshot-suffix.v1")
+  expect(right).toContain("beta")
+  expect(right).not.toContain("alpha")
+  await a.reader.cancel()
+  expect(a.stop).toHaveBeenCalledOnce()
+  expect(b.stop).not.toHaveBeenCalled()
+  await b.update("next")
+  expect(await b.read()).toContain("next")
+  await b.reader.cancel()
+  expect(b.stop).toHaveBeenCalledOnce()
+})
