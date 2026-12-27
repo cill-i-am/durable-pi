@@ -65,6 +65,12 @@ export function useComposerDraft(ownerId: string, agentId: string) {
       )
     }
   }, [ownerId, agentId, initial])
+  // A controlled textarea needs its next value in the input event. The
+  // draft actor processes the edit asynchronously and still owns persistence.
+  const [echo, setEcho] = useState<{
+    initial: typeof initial
+    text: string
+  } | null>(null)
   const update = useCallback(
     (
       change:
@@ -72,21 +78,31 @@ export function useComposerDraft(ownerId: string, agentId: string) {
         | ((draft: ComposerDraft) => Partial<ComposerDraft>)
     ) => {
       const current = owner.current
-      return current
-        ? Effect.runPromise(
-            current.update(typeof change === "function" ? change : () => change)
-          )
-        : Promise.resolve(false)
+      if (!current) return Promise.resolve(false)
+      const receipt = Effect.runPromise(
+        current.update(typeof change === "function" ? change : () => change)
+      )
+      if (typeof change === "function" || change.text === undefined)
+        return receipt
+      const edit = { initial, text: change.text }
+      setEcho(edit)
+      return receipt.finally(() => {
+        // Acknowledging an earlier edit must not hide a newer one.
+        setEcho((latest) => (latest === edit ? null : latest))
+      })
     },
-    []
+    [initial]
   )
   const snapshot = observed?.initial === initial ? observed.snapshot : null
+  const draft = snapshot?.context.draft ?? initial.draft
+  const editing = echo?.initial === initial
   return {
-    value: snapshot?.context.draft ?? initial.draft,
+    value: editing ? { ...draft, text: echo.text } : draft,
     update,
     ready: !!snapshot,
     unreadable: snapshot?.matches("unreadable") ?? initial.unreadable,
-    unsaved: snapshot ? !snapshot.matches("saved") : initial.unreadable,
+    unsaved:
+      editing || (snapshot ? !snapshot.matches("saved") : initial.unreadable),
   }
 }
 export type ComposerDraftState = ReturnType<typeof useComposerDraft>

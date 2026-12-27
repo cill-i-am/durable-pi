@@ -258,3 +258,47 @@ test("a known access denial after recovery refresh clears the saved reply and it
     f.releaseAll()
   }
 })
+
+test("draft edits survive an updated reply and its recovery controls clear", async ({
+  page,
+}) => {
+  const f = await recoveryPage(page, turn())
+  const composer = page.getByRole("textbox", {
+    name: "Message Navi",
+    exact: true,
+  })
+  const draft = "Please check Thursday too."
+  await composer.fill(draft)
+  await expect(page.getByText(savedAnswer, { exact: true })).toBeVisible()
+  const answer = "Dinner is now confirmed."
+  f.publish(
+    turn({
+      revision: 8,
+      status: "done",
+      controlUnconfirmed: undefined,
+      answer,
+      replyFiles: [
+        {
+          id: "00000000-0000-4000-8000-000000000072",
+          name: "dinner.txt",
+          size: 42,
+          mime: "text/plain",
+          kind: "text",
+          status: "ready",
+          trashed: false,
+          createdAt: "2026-10-23T12:01:00Z",
+        },
+      ],
+    })
+  )
+  await expect(page.getByText(answer, { exact: true })).toBeVisible()
+  await expect(page.getByText(savedAnswer, { exact: true })).toHaveCount(0)
+  await expect(page.getByText("dinner.txt", { exact: true })).toBeVisible()
+  await expect(f.recovery).toHaveCount(0)
+  await expect(composer).toHaveValue(draft)
+  await composer.press("End")
+  await composer.pressSequentially(" Thanks!")
+  await expect(composer).toHaveValue(draft + " Thanks!")
+  await expect(page.getByText(answer, { exact: true })).toBeVisible()
+  expect(f.posts).toEqual([])
+})

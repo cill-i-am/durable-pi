@@ -107,6 +107,14 @@ test("failed persistence cannot dispatch a message", async ({ page }) => {
     )
   ).toBeVisible()
   await expect(composer(page)).toHaveValue("Unsaved request must stay here")
+  await composer(page).press("End")
+  await composer(page).pressSequentially(" again")
+  await composer(page).press("Backspace")
+  await composer(page).press("n")
+  await expect(composer(page)).toHaveValue(
+    "Unsaved request must stay here again"
+  )
+  await expect.poll(() => storedDraft(page)).toBeNull()
   expect(sends).toBe(0)
 })
 
@@ -206,4 +214,35 @@ test("Stop remains available after a retry starts while its HTTP acknowledgement
   } finally {
     release()
   }
+})
+
+test("rapid typing survives reload and immediate Enter sends the complete edit once", async ({
+  page,
+}) => {
+  const sent: string[] = []
+  await page.route("**/api/agent/send?**", async (route) => {
+    sent.push(route.request().postDataJSON().text)
+    await route.fulfill({ json: { accepted: true } })
+  })
+  await openChat(page)
+  const draft = "Check the latest reply"
+  await composer(page).pressSequentially(draft)
+  await expect(composer(page)).toHaveValue(draft)
+  await expect
+    .poll(async () => {
+      const stored = await storedDraft(page)
+      return stored && JSON.parse(stored.raw).text
+    })
+    .toBe(draft)
+  await page.reload()
+  await composer(page).waitFor()
+  await expect(composer(page)).toHaveValue(draft)
+  await composer(page).press("End")
+  const suffix = " for Thursday"
+  await composer(page).pressSequentially(suffix)
+  await page.keyboard.press("Enter")
+  await expect.poll(() => sent).toEqual([draft + suffix])
+  await expect(composer(page)).toHaveValue("")
+  await expect.poll(() => storedDraft(page)).toBeNull()
+  expect(sent).toEqual([draft + suffix])
 })

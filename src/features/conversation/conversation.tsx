@@ -5,6 +5,8 @@ import { Empty, EmptyHeader, EmptyTitle } from "@workspace/ui/components/empty"
 import { Array as EffectArray, Option, Schema } from "effect"
 import { ArrowUp, ChevronDown, Square, RefreshCw, Upload } from "lucide-react"
 import {
+  useCallback,
+  useMemo,
   useEffect,
   useRef,
   useState,
@@ -102,21 +104,17 @@ export function Conversation({
 }) {
   const archived = agent.status === "archived"
   const { text: draft, profile } = composerDraft.value
-  const setDraft = (change: string | ((text: string) => string)) =>
-    composerDraft.update((current) => ({
-      text: typeof change === "function" ? change(current.text) : change,
-    }))
+  const { update } = composerDraft
+  const setDraft = useCallback(
+    (change: string | ((text: string) => string)) =>
+      typeof change === "function"
+        ? update((current) => ({ text: change(current.text) }))
+        : update({ text: change }),
+    [update]
+  )
   const setProfile = (profile: Profile) => composerDraft.update({ profile })
   const localComposerInput = useRef<HTMLTextAreaElement>(null)
   const composerInput = ownedComposerInput ?? localComposerInput
-  const answerPrompt = archived
-    ? undefined
-    : (prompt: string) => {
-        void setDraft((current) =>
-          current.trim() ? `${current}\n\n${prompt}` : prompt
-        )
-        requestAnimationFrame(() => composerInput.current?.focus())
-      }
   const [dragging, setDragging] = useState(false)
   const dragDepth = useRef(0)
   const commands = useConversationCommands(
@@ -126,7 +124,7 @@ export function Conversation({
     conversation.submit,
     setSending
   )
-  const { error, retrying } = commands
+  const { error, retrying, retry: retryTurn, cancel } = commands
   const { state, error: connectionError, reload } = conversation
   const active = state?.turns.find((t) =>
     ["queued", "preparing", "running", "stopping"].includes(t.status)
@@ -159,18 +157,146 @@ export function Conversation({
       job: "conversation",
     })
   }
-  function retry(id: string) {
-    commands.retry(
-      id,
-      !archived &&
-        !state?.turns.some(
-          (turn) =>
-            turn.controlUnconfirmed &&
-            (turn.id === id ||
-              turn.steering?.some((member) => member.id === id))
-        )
-    )
-  }
+  // Draft edits leave the conversation unchanged. Keep the mounted history
+  // until its snapshot, permissions or controls change.
+  const history = useMemo(() => {
+    if (!state) return null
+    const answerPrompt = archived
+      ? undefined
+      : (prompt: string) => {
+          void setDraft((current) =>
+            current.trim() ? `${current}\n\n${prompt}` : prompt
+          )
+          requestAnimationFrame(() => composerInput.current?.focus())
+        }
+    function retry(id: string) {
+      retryTurn(
+        id,
+        !archived &&
+          !state?.turns.some(
+            (turn) =>
+              turn.controlUnconfirmed &&
+              (turn.id === id ||
+                turn.steering?.some((member) => member.id === id))
+          )
+      )
+    }
+    return state.turns.flatMap((turn) => {
+      const waiting = turn.status === "queued" && turn.id !== active?.id
+      const human = humanMessage(turn)
+      return [
+        <MessageScrollerItem
+          key={`${turn.id}:user`}
+          messageId={`${turn.id}:user`}
+          scrollAnchor={turn.id === scrollAnchorId}
+        >
+          <Message
+            align={human ? "end" : "start"}
+            className={human ? "owner-message" : "background-message"}
+            data-queued={waiting}
+          >
+            <MessageContent>
+              {human && <MessageHeader>{name}</MessageHeader>}
+              <Bubble
+                align={human ? "end" : "start"}
+                variant={human ? "secondary" : "muted"}
+              >
+                <BubbleContent className="message-text">
+                  {turn.provenance &&
+                    turn.provenance.author.kind !== "human" && (
+                      <span className="mb-1 block text-xs text-muted-foreground">
+                        {authorLabels[turn.provenance.author.kind]}
+                      </span>
+                    )}
+                  {messageText(turn)}
+                  <FileAttachments
+                    files={turn.attachments ?? []}
+                    agentId={agent.id}
+                  />
+                  <TurnDelivery
+                    turn={turn}
+                    waiting={waiting}
+                    onCancel={() => cancel(turn.id)}
+                  />
+                </BubbleContent>
+              </Bubble>
+            </MessageContent>
+          </Message>
+        </MessageScrollerItem>,
+        waiting ? null : (
+          <MessageScrollerItem
+            key={`${turn.id}:assistant`}
+            messageId={`${turn.id}:assistant`}
+          >
+            <TurnReply
+              onAnswerPrompt={answerPrompt}
+              onAppPendingChange={onAppPendingChange}
+              turn={turn}
+              waitingForApproval={state.access?.approvals.some(
+                (approval) =>
+                  approval.turnId === turn.id && approval.status === "pending"
+              )}
+              toolTitles={Object.fromEntries(
+                (state.access?.tools ?? []).map((tool) => [
+                  tool.name,
+                  tool.title ?? tool.name,
+                ])
+              )}
+              agentName={agent.name}
+              agentId={agent.id}
+              onRetry={
+                turn.controlUnconfirmed ? undefined : (id) => void retry(id)
+              }
+              retrying={retrying}
+              canRetry={!archived && !!state.connected && !retrying}
+            />
+            <RecoveryControls turn={turn} agentId={agent.id} refresh={reload} />
+            {state.access?.approvals
+              .filter(
+                (value) =>
+                  value.turnId === turn.id && value.status !== "pending"
+              )
+              .map((approval) => (
+                <ApprovalCard
+                  key={approval.id}
+                  approval={approval}
+                  agentName={agent.name}
+                  toolPolicy={state.access?.tools.find(
+                    (tool) => tool.name === approval.tool
+                  )}
+                  toolLabel={
+                    state.access?.tools.find(
+                      (tool) => tool.name === approval.tool
+                    )?.title
+                  }
+                  agentId={agent.id}
+                  disabled={
+                    archived ||
+                    turn.status === "stopping" ||
+                    !["queued", "preparing", "running"].includes(turn.status)
+                  }
+                />
+              ))}
+          </MessageScrollerItem>
+        ),
+      ]
+    })
+  }, [
+    state,
+    active?.id,
+    scrollAnchorId,
+    name,
+    agent.id,
+    agent.name,
+    archived,
+    composerInput,
+    setDraft,
+    onAppPendingChange,
+    retryTurn,
+    cancel,
+    retrying,
+    reload,
+  ])
   function stop() {
     if (active) commands.cancel(active.id)
   }
@@ -243,119 +369,7 @@ export function Conversation({
                   </Empty>
                 </MessageScrollerItem>
               ) : (
-                state.turns.flatMap((turn) => {
-                  const waiting =
-                    turn.status === "queued" && turn.id !== active?.id
-                  const human = humanMessage(turn)
-                  return [
-                    <MessageScrollerItem
-                      key={`${turn.id}:user`}
-                      messageId={`${turn.id}:user`}
-                      scrollAnchor={turn.id === scrollAnchorId}
-                    >
-                      <Message
-                        align={human ? "end" : "start"}
-                        className={
-                          human ? "owner-message" : "background-message"
-                        }
-                        data-queued={waiting}
-                      >
-                        <MessageContent>
-                          {human && <MessageHeader>{name}</MessageHeader>}
-                          <Bubble
-                            align={human ? "end" : "start"}
-                            variant={human ? "secondary" : "muted"}
-                          >
-                            <BubbleContent className="message-text">
-                              {turn.provenance &&
-                                turn.provenance.author.kind !== "human" && (
-                                  <span className="mb-1 block text-xs text-muted-foreground">
-                                    {authorLabels[turn.provenance.author.kind]}
-                                  </span>
-                                )}
-                              {messageText(turn)}
-                              <FileAttachments
-                                files={turn.attachments ?? []}
-                                agentId={agent.id}
-                              />
-                              <TurnDelivery
-                                turn={turn}
-                                waiting={waiting}
-                                onCancel={() => commands.cancel(turn.id)}
-                              />
-                            </BubbleContent>
-                          </Bubble>
-                        </MessageContent>
-                      </Message>
-                    </MessageScrollerItem>,
-                    waiting ? null : (
-                      <MessageScrollerItem
-                        key={`${turn.id}:assistant`}
-                        messageId={`${turn.id}:assistant`}
-                      >
-                        <TurnReply
-                          onAnswerPrompt={answerPrompt}
-                          onAppPendingChange={onAppPendingChange}
-                          turn={turn}
-                          waitingForApproval={state.access?.approvals.some(
-                            (approval) =>
-                              approval.turnId === turn.id &&
-                              approval.status === "pending"
-                          )}
-                          toolTitles={Object.fromEntries(
-                            (state.access?.tools ?? []).map((tool) => [
-                              tool.name,
-                              tool.title ?? tool.name,
-                            ])
-                          )}
-                          agentName={agent.name}
-                          agentId={agent.id}
-                          onRetry={
-                            turn.controlUnconfirmed
-                              ? undefined
-                              : (id) => void retry(id)
-                          }
-                          retrying={retrying}
-                          canRetry={!archived && !!state.connected && !retrying}
-                        />
-                        <RecoveryControls
-                          turn={turn}
-                          agentId={agent.id}
-                          refresh={reload}
-                        />
-                        {state.access?.approvals
-                          .filter(
-                            (value) =>
-                              value.turnId === turn.id &&
-                              value.status !== "pending"
-                          )
-                          .map((approval) => (
-                            <ApprovalCard
-                              key={approval.id}
-                              approval={approval}
-                              agentName={agent.name}
-                              toolPolicy={state.access?.tools.find(
-                                (tool) => tool.name === approval.tool
-                              )}
-                              toolLabel={
-                                state.access?.tools.find(
-                                  (tool) => tool.name === approval.tool
-                                )?.title
-                              }
-                              agentId={agent.id}
-                              disabled={
-                                archived ||
-                                turn.status === "stopping" ||
-                                !["queued", "preparing", "running"].includes(
-                                  turn.status
-                                )
-                              }
-                            />
-                          ))}
-                      </MessageScrollerItem>
-                    ),
-                  ]
-                })
+                history
               )}
             </MessageScrollerContent>
           </MessageScrollerViewport>
