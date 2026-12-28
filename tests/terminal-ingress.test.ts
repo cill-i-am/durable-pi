@@ -632,39 +632,42 @@ effectIt.effect(
 )
 const awaitedDigest = await fileDigest(bytes)
 
-it("joins R2 writes after interruption and protects bytes from caller mutation", async () => {
-  const entered = gate(),
-    release = gate(),
-    controller = new AbortController(),
-    source = bytes.slice()
-  let captured: Uint8Array | undefined,
-    ended = false
-  const storage = checkpointStorage(
-    {
-      get: async () => null,
-      put: async (_key, value) => {
-        captured = value
-        entered.release()
-        await release.waiting
+it.each(["array", "buffer"])(
+  "joins R2 writes and protects %s bytes",
+  async (kind) => {
+    const source = kind === "buffer" ? Buffer.from(bytes) : bytes.slice()
+    const entered = gate(),
+      release = gate(),
+      controller = new AbortController()
+    let captured: Uint8Array | undefined,
+      ended = false
+    const storage = checkpointStorage(
+      {
+        get: async () => null,
+        put: async (_key, value) => {
+          captured = value
+          entered.release()
+          await release.waiting
+        },
       },
-    },
-    "owner"
-  )
-  const pending = Effect.runPromiseExit(storage.write(source), {
-    signal: controller.signal,
-  }).then((exit) => {
-    ended = true
-    return exit
-  })
-  await entered.waiting
-  source.fill(0)
-  controller.abort()
-  expect(ended).toBe(false)
-  expect(captured).toEqual(bytes)
-  release.release()
-  const exit = await pending
-  expect(Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause)).toBe(true)
-})
+      "owner"
+    )
+    const pending = Effect.runPromiseExit(storage.write(source), {
+      signal: controller.signal,
+    }).then((exit) => {
+      ended = true
+      return exit
+    })
+    await entered.waiting
+    source.fill(0)
+    controller.abort()
+    expect(ended).toBe(false)
+    expect(captured).toEqual(bytes)
+    release.release()
+    const exit = await pending
+    expect(Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause)).toBe(true)
+  }
+)
 
 it("native multipart admission hashes a private byte snapshot once and replays its durable receipt", async () => {
   const repository = new TerminalStore(database()),

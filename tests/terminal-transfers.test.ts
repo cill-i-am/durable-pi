@@ -143,6 +143,70 @@ describe("private terminal file transfer", () => {
       )
     ).rejects.toThrow("do not match")
   })
+  it("imports only the bytes verified at admission while restore is pending", async () => {
+    const f = fixture()
+    const callerBytes = bytes.slice()
+    const plan = await importPlan(
+      { id, fileId: sourceId, name: "notes.txt" },
+      callerBytes
+    )
+    let release!: () => void
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    f.runtime.restore.mockImplementationOnce(() => held)
+    const task = await Effect.runPromise(
+      f.terminal.startTransfer(id, plan, callerBytes)
+    )
+    callerBytes.fill(0)
+    release()
+    await task.completion
+    expect(f.runtime.importFile).toHaveBeenCalledWith(
+      plan.path,
+      bytes,
+      expect.any(AbortSignal)
+    )
+    expect(Effect.runSync(f.repository.get(id))).toMatchObject({
+      status: "succeeded",
+      transfer: plan,
+    })
+    await expect(
+      Effect.runPromise(f.terminal.startTransfer(id, plan, callerBytes))
+    ).rejects.toThrow("do not match")
+    expect(f.runtime.importFile).toHaveBeenCalledOnce()
+  })
+  it.each(["startTransfer", "startImport"])(
+    "binds %s to the visible bytes of a Buffer view",
+    async (method) => {
+      const f = fixture()
+      const storage = Buffer.from([9, 0, 255, 1, 7, 9])
+      const view = storage.subarray(1, 5)
+      const expected = new Uint8Array([0, 255, 1, 7])
+      const input = { id, fileId: sourceId, name: "file.bin" }
+      const plan = await importPlan(
+        input,
+        method === "startTransfer" ? view : expected
+      )
+      f.runtime.restore.mockImplementationOnce(async () => {
+        storage.fill(88)
+      })
+      const task = await Effect.runPromise(
+        method === "startTransfer"
+          ? f.terminal.service.startTransfer(id, plan, view)
+          : f.terminal.service.startImport(input, view)
+      )
+      await f.terminal.runtime.runPromise(task.completion)
+      expect(f.runtime.importFile).toHaveBeenCalledWith(
+        plan.path,
+        expected,
+        expect.any(AbortSignal)
+      )
+      expect(Effect.runSync(f.repository.get(id))).toMatchObject({
+        status: "succeeded",
+        transfer: plan,
+      })
+    }
+  )
   it("returns the same public import receipt through HTTP before and after restoration", async () => {
     const f = fixture()
     const completions: Promise<void>[] = []

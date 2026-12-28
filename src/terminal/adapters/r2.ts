@@ -74,7 +74,7 @@ export function checkpointStorage(
       Effect.gen(function* () {
         if (input.length > MAX_CHECKPOINT)
           return yield* failure("write checkpoint")("Checkpoint limit")
-        const bytes = input.slice(),
+        const bytes = new Uint8Array(input),
           sha256 = yield* digest(bytes)
         const key = prefix + sha256 + (kind === "file" ? ".bin" : ".tar.gz")
         yield* nativeOperation(

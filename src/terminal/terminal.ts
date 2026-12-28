@@ -357,11 +357,15 @@ export class Terminal implements TerminalOperations {
             () => new TerminalFailure({ message: "Invalid file transfer." })
           )
         )
+        const payload =
+          plan.kind === "import" &&
+          bytes?.length &&
+          bytes.length <= MAX_TRANSFER_BYTES
+            ? new Uint8Array(bytes)
+            : undefined
         if (
           plan.kind === "import" &&
-          (!bytes?.length ||
-            bytes.length > MAX_TRANSFER_BYTES ||
-            (yield* this.options.digest(bytes)) !== plan.sha256)
+          (!payload || (yield* this.options.digest(payload)) !== plan.sha256)
         )
           return yield* new TerminalFailure({
             message: "The file bytes do not match this transfer.",
@@ -372,7 +376,7 @@ export class Terminal implements TerminalOperations {
             command: `${plan.kind === "import" ? "Import" : "Export"} ${plan.path}`,
           },
           plan.kind,
-          { plan, bytes }
+          { plan, bytes: payload }
         )
       })
   )
@@ -391,7 +395,7 @@ export class Terminal implements TerminalOperations {
           return yield* new TerminalFailure({
             message: "Choose a non-empty file up to 8 MB.",
           })
-        const payload = bytes.slice()
+        const payload = new Uint8Array(bytes)
         const digest = yield* this.options.digest(payload)
         const plan = planImport(metadata, payload.length, digest)
         return yield* this.start(
@@ -587,8 +591,9 @@ export class Terminal implements TerminalOperations {
     }
     const append = (text: string) => {
       live()
-      output += text.slice(0, MAX_OUTPUT - output.length)
-      if (output.length >= MAX_OUTPUT)
+      const remaining = MAX_OUTPUT - output.length
+      output += text.slice(0, remaining)
+      if (text.length > remaining)
         throw new TerminalFailure({ message: "Output limit" })
     }
     let timer: EffectActor<ReturnType<typeof terminalDeadlineMachine>>
