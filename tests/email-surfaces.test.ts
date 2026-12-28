@@ -234,9 +234,12 @@ describe("email approvals", () => {
     ).rejects.toMatchObject({ _tag: "EmailRejected" })
     expect((await run(f.access.get(operation.id)))?.status).toBe("pending")
   })
-  it("renders readable escaped details and buttons that prepare an email decision", async () => {
+  it.each([
+    ["private@agents.example.com", "Email acceptance"],
+    ["pi+home.abcdefghijklmnopqrstuvwxyz@agents.example.com", "Re: A+B & 20%"],
+  ])("renders email decisions for %s", async (recipient, subject) => {
     const f = approvalsFixture(),
-      input = incoming()
+      input = { ...incoming(), recipient, subject }
     const operation = await run(
       f.access.begin({
         id: "operation",
@@ -256,8 +259,28 @@ describe("email approvals", () => {
       text
     )
     expect(html).toContain("Approve once")
-    expect(html).toContain("mailto:private@agents.example.com?")
-    expect(html).toContain("body=APPROVE+")
+    const links = Array.from(
+      html.matchAll(/href="mailto:([^"]+)"/g),
+      (match) => match[1]!
+    )
+    expect(links).toHaveLength(2)
+    for (const [index, link] of links.entries()) {
+      const [to, query] = link.split("?")
+      const fields = Object.fromEntries(
+        query!
+          .split("&amp;")
+          .map((pair) => pair.split("=").map(decodeURIComponent))
+      )
+      expect(decodeURIComponent(to!)).toBe(recipient)
+      expect(emailDecision(fields.body)).toEqual({
+        approve: index === 0,
+        token,
+      })
+      expect(fields.subject).toBe(
+        subject.startsWith("Re:") ? subject : "Re: " + subject
+      )
+    }
+    expect(emailDecision(`APPROVE+${token}`)).toBeUndefined()
     expect(html).toContain("Command: &lt;script&gt;")
     expect(html).not.toContain("<script>")
     expect(html).toContain(

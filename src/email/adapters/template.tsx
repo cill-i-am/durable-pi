@@ -30,8 +30,13 @@ export function renderReplyEmail(record: EmailRecord, text: string) {
     marker >= 0
       ? text.slice(0, marker)
       : text.replace(/\n\nView this agent in Pi: https?:\/\/[^\s]+$/, "")
-  const reply = (approve: boolean) =>
-    `mailto:${record.recipient}?${new URLSearchParams({ subject: /^re:/i.test(record.subject) ? record.subject : `Re: ${record.subject}`, body: `${approve ? "APPROVE" : "DENY"} ${token}` })}`
+  const reply = (approve: boolean) => {
+    const subject = /^re:/i.test(record.subject)
+      ? record.subject
+      : `Re: ${record.subject}`
+    const body = `${approve ? "APPROVE" : "DENY"} ${token}`
+    return `mailto:${record.recipient}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`
+  }
   // Email is static markup. The explicit edge renderer avoids Node stream and
   // dynamic renderer selection in a Durable Object's send lifecycle.
   return (
