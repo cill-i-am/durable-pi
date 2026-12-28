@@ -30,7 +30,10 @@ export function executionRequest(
       keepAlive(operation.completion)
       return Response.json(operation.run, { status: 202 })
     }
-    const [, encodedId, action] = path.split("/")
+    const parts = path.split("/", 4)
+    const [base, encodedId, action] = parts
+    if (base !== "execution" || parts.length > 3)
+      return new Response("Not found", { status: 404 })
     const id = yield* Effect.try({
       try: () =>
         Schema.decodeUnknownSync(RunId)(decodeURIComponent(encodedId ?? "")),
@@ -39,7 +42,7 @@ export function executionRequest(
     })
     if (action === "cancel" && request.method === "POST")
       return Response.json(yield* executions.cancel(id))
-    if (request.method === "GET" && !action) {
+    if (request.method === "GET" && parts.length === 2) {
       const run = yield* executions.get(id)
       return run
         ? Response.json(run)

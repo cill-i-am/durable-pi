@@ -28,11 +28,13 @@ export function communicationRequest(request: Request, path: string) {
       return Response.json({ ok: true })
     }
     if (path.startsWith("communication/") && request.method === "GET") {
-      const id = yield* Schema.decodeUnknownEffect(MessageId)(
-        decodeURIComponent(path.slice("communication/".length))
-      ).pipe(
-        Effect.mapError(() => failure("invalid", "Invalid task identity."))
-      )
+      const id = yield* Effect.try({
+        try: () =>
+          Schema.decodeUnknownSync(MessageId)(
+            decodeURIComponent(path.slice("communication/".length))
+          ),
+        catch: () => failure("invalid", "Invalid task identity."),
+      })
       return Response.json(yield* app.get(id))
     }
     return new Response("Not found", { status: 404 })
