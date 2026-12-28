@@ -1,3 +1,9 @@
+function finite(value: number) {
+  if (!Number.isFinite(value))
+    throw new Error("The expression must produce a finite number")
+  return value
+}
+
 // Small arithmetic grammar: no JavaScript evaluation, variables or function calls.
 export function calculate(expression: string): number {
   if (!expression.trim() || expression.length > 300)
@@ -18,7 +24,7 @@ export function calculate(expression: string): number {
     }
     if (!token || !/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(token))
       throw new Error("Use numbers, parentheses and + − × ÷ ^ % only")
-    return Number(token)
+    return finite(Number(token))
   }
   const power = (): number => {
     let value = atom()
@@ -28,7 +34,7 @@ export function calculate(expression: string): number {
     }
     if (peek() === "^") {
       take()
-      value **= unary()
+      value = finite(value ** unary())
     }
     return value
   }
@@ -48,8 +54,9 @@ export function calculate(expression: string): number {
     while (["*", "/", "×", "÷"].includes(peek() ?? "")) {
       const operator = take()
       const right = unary()
-      value =
+      value = finite(
         operator === "*" || operator === "×" ? value * right : value / right
+      )
     }
     return value
   }
@@ -58,12 +65,12 @@ export function calculate(expression: string): number {
     while (["+", "-", "−"].includes(peek() ?? "")) {
       const operator = take()
       const right = product()
-      value = operator === "+" ? value + right : value - right
+      value = finite(operator === "+" ? value + right : value - right)
     }
     return value
   }
   const value = sum()
-  if (position !== tokens.length || !Number.isFinite(value))
+  if (position !== tokens.length)
     throw new Error("The expression must produce a finite number")
   return Number(value.toPrecision(14))
 }
@@ -84,18 +91,31 @@ const units = {
   l: ["volume", 1],
 } as const
 export const unitNames = [...Object.keys(units), "C", "F"]
+
+function scale(value: number, numerator: number, denominator: number) {
+  const product = value * numerator
+  return Number.isFinite(product)
+    ? product / denominator
+    : value * (numerator / denominator)
+}
+
+function conversionResult(result: number) {
+  if (!Number.isFinite(result))
+    throw new Error("The conversion exceeds the supported range")
+  return Number(result.toPrecision(14))
+}
+
 export function convertUnits(value: number, from: string, to: string): number {
   if (!Number.isFinite(value)) throw new Error("Use a finite number")
   if (["C", "F"].includes(from) && ["C", "F"].includes(to)) {
     if ((from === "C" && value < -273.15) || (from === "F" && value < -459.67))
       throw new Error("Temperature is below absolute zero")
-    return Number(
-      (from === to
+    return conversionResult(
+      from === to
         ? value
         : from === "C"
-          ? (value * 9) / 5 + 32
-          : ((value - 32) * 5) / 9
-      ).toPrecision(14)
+          ? scale(value, 9, 5) + 32
+          : scale(value - 32, 5, 9)
     )
   }
   const definitions: Readonly<
@@ -107,10 +127,7 @@ export function convertUnits(value: number, from: string, to: string): number {
     throw new Error(
       "Choose compatible units of length, mass, volume or temperature"
     )
-  const result = (value * left[1]) / right[1]
-  if (!Number.isFinite(result))
-    throw new Error("The conversion exceeds the supported range")
-  return Number(result.toPrecision(14))
+  return conversionResult(scale(value, left[1], right[1]))
 }
 
 /** The same canonical measurement format emitted by convert_units. */

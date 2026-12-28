@@ -133,9 +133,10 @@ export function analyzeData(input: z.infer<typeof analysisInput>) {
     operation,
     valueColumn
   )
-  const groups = new Map<string, { sum: number; count: number }>()
+  type GroupKey = (typeof table.rows)[number][string]
+  const groups = new Map<GroupKey, { sum: number; count: number }>()
   for (const row of table.rows) {
-    const key = String(row[groupBy] ?? "Not supplied")
+    const key = row[groupBy] ?? null
     const group = groups.get(key) ?? { sum: 0, count: 0 }
     const value = operation === "count" ? 1 : row[valueKey]
     if (typeof value !== "number" || !Number.isFinite(value))
@@ -150,8 +151,14 @@ export function analyzeData(input: z.infer<typeof analysisInput>) {
   }
   if (groups.size > 20)
     throw new Error("Use at most twenty groups for this summary")
-  const values = [...groups].map(([label, group]) => ({
-    label,
+  const label = (key: GroupKey) => String(key ?? "Not supplied")
+  const quoteStrings =
+    new Set([...groups.keys()].map(label)).size !== groups.size
+  const values = [...groups].map(([key, group]) => ({
+    label:
+      quoteStrings && typeof key === "string"
+        ? JSON.stringify(key)
+        : label(key),
     value: Number(
       (operation === "average"
         ? group.sum / group.count
