@@ -175,6 +175,38 @@ describe("private terminal file transfer", () => {
     ).rejects.toThrow("do not match")
     expect(f.runtime.importFile).toHaveBeenCalledOnce()
   })
+  it.each(["startTransfer", "startImport"])(
+    "binds %s to the visible bytes of a Buffer view",
+    async (method) => {
+      const f = fixture()
+      const storage = Buffer.from([9, 0, 255, 1, 7, 9])
+      const view = storage.subarray(1, 5)
+      const expected = new Uint8Array([0, 255, 1, 7])
+      const input = { id, fileId: sourceId, name: "file.bin" }
+      const plan = await importPlan(
+        input,
+        method === "startTransfer" ? view : expected
+      )
+      f.runtime.restore.mockImplementationOnce(async () => {
+        storage.fill(88)
+      })
+      const task = await Effect.runPromise(
+        method === "startTransfer"
+          ? f.terminal.service.startTransfer(id, plan, view)
+          : f.terminal.service.startImport(input, view)
+      )
+      await f.terminal.runtime.runPromise(task.completion)
+      expect(f.runtime.importFile).toHaveBeenCalledWith(
+        plan.path,
+        expected,
+        expect.any(AbortSignal)
+      )
+      expect(Effect.runSync(f.repository.get(id))).toMatchObject({
+        status: "succeeded",
+        transfer: plan,
+      })
+    }
+  )
   it("returns the same public import receipt through HTTP before and after restoration", async () => {
     const f = fixture()
     const completions: Promise<void>[] = []

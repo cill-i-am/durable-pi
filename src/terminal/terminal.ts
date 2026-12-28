@@ -395,7 +395,7 @@ export class Terminal implements TerminalOperations {
           return yield* new TerminalFailure({
             message: "Choose a non-empty file up to 8 MB.",
           })
-        const payload = bytes.slice()
+        const payload = new Uint8Array(bytes)
         const digest = yield* this.options.digest(payload)
         const plan = planImport(metadata, payload.length, digest)
         return yield* this.start(
