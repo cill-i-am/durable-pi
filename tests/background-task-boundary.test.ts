@@ -615,6 +615,7 @@ test.each(["held-dispatch", "stop-first"] as const)(
               context
             )
           let advancing: Promise<unknown> | undefined
+          let stopping: Promise<void> | undefined
           try {
             if (ordering === "stop-first") {
               await Effect.runPromise(app.stop())
@@ -635,7 +636,7 @@ test.each(["held-dispatch", "stop-first"] as const)(
                 }),
               ])
               expect(await nativeSubmission()).toBeUndefined()
-              const stopping = Effect.runPromise(app.stop()).then(() => {
+              stopping = Effect.runPromise(app.stop()).then(() => {
                 trace.push("stop-returned")
               })
               await revoked
@@ -668,10 +669,9 @@ test.each(["held-dispatch", "stop-first"] as const)(
             expect(final.children[0]!.provider).toBe(child.provider)
             expect(final.children[0]!.requests).toBe(0)
           } finally {
-            // Release and join the in-flight call before fixture closes Pi,
-            // including on an assertion failure. The original failure escapes.
+            // Keep Pi open for both operations without masking the original failure.
             releaseSubmit()
-            if (advancing) await advancing.catch(() => undefined)
+            await Promise.allSettled([advancing, stopping])
           }
         })
       )
