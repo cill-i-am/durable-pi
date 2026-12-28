@@ -1,5 +1,5 @@
-import { randomBytes, randomUUID } from "node:crypto"
-import { readFile, rename, writeFile } from "node:fs/promises"
+import { randomBytes } from "node:crypto"
+import { readFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import { parseArgs } from "node:util"
 
@@ -9,6 +9,7 @@ import {
   returningSignInUrl,
   type ReturningSignIn,
 } from "../src/inference/adapters/sign-in-protocol"
+import { saveModelCredential } from "./model-credential-file"
 
 const { values } = parseArgs({
   options: {
@@ -112,28 +113,7 @@ try {
     ...input,
     expectedEmail: values["expected-email"],
   })
-  let env = ""
-  try {
-    env = await readFile(values["env-file"], "utf8")
-  } catch (cause) {
-    if (!(cause instanceof Error && "code" in cause && cause.code === "ENOENT"))
-      throw cause
-  }
-  env = env
-    .split("\n")
-    .filter((value) => !value.startsWith("OPENAI_CREDENTIAL="))
-    .join("\n")
-    .trimEnd()
-  const temporary = `${values["env-file"]}.${randomUUID()}.tmp`
-  await writeFile(
-    temporary,
-    `${env}\nOPENAI_CREDENTIAL='${JSON.stringify(credential)}'\n`,
-    {
-      mode: 0o600,
-      flag: "wx",
-    }
-  )
-  await rename(temporary, values["env-file"])
+  await saveModelCredential(values["env-file"], credential)
   console.log(
     "ChatGPT reconnected. Validated credential saved privately; ready to deploy."
   )
