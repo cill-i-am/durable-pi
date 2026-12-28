@@ -86,6 +86,52 @@ it.effect(
     )
 )
 
+for (const seconds of [0, 120, 180, 180.00000001])
+  it.effect(
+    `quarantines a ${seconds}s grant consumed by the expiry buffer`,
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(1_700_000_000_000)
+          const db = database()
+          const ledger = new SqliteCredentials(
+            db,
+            Redacted.make(JSON.stringify(plain))
+          )
+          let calls = 0
+          const service = yield* makeModelCredentials(ledger, (current) =>
+            refreshOAuth(current, async () => {
+              calls++
+              return Response.json({ ...token, expires_in: seconds })
+            })
+          )
+          expect(
+            yield* service.resolve("openai").pipe(Effect.result)
+          ).toMatchObject({
+            _tag: "Failure",
+            failure: {
+              _tag: "CredentialUnavailable",
+              message:
+                "ChatGPT credential refresh could not be verified. Reconnect the account.",
+            },
+          })
+          expect(yield* ledger.read("openai")).toMatchObject({
+            value: { expires: plain.expires },
+            rotation: { phase: "unconfirmed" },
+          })
+          expect(
+            yield* service.resolve("openai").pipe(Effect.result)
+          ).toMatchObject({
+            _tag: "Failure",
+            failure: {
+              message: expect.stringContaining("could not be confirmed"),
+            },
+          })
+          expect(calls).toBe(1)
+        })
+      )
+  )
+
 for (const failed of [false, true])
   test(`explicit shutdown aborts and joins late refresh response cleanup (fails: ${failed})`, async () => {
     const entered = gate(),
