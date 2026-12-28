@@ -25,6 +25,8 @@ import {
   type EvidenceRef,
 } from "../src/planning/contracts"
 import { planEvidence } from "../src/planning/evidence"
+import { terminalToolResult } from "../src/terminal/adapters/tools"
+import { TerminalRuntimeError } from "../src/terminal/runtime"
 import { database } from "./database"
 
 it("checks real bot/task-owned receipts, legacy execution failures, stale evidence and cold checklist reads inside native commits", async () => {
@@ -86,6 +88,45 @@ it("checks real bot/task-owned receipts, legacy execution failures, stale eviden
     }
   }
   try {
+    const command = receipt(
+      "ok",
+      "run_command",
+      await Effect.runPromise(
+        terminalToolResult(
+          Effect.succeed({
+            id: "ok",
+            command: "echo done",
+            status: "succeeded",
+            output: "done",
+            error: null,
+            exitCode: 0,
+            createdAt: 0,
+            finishedAt: 1,
+            savedAt: 1,
+          })
+        )
+      )
+    )
+    expect((await Effect.runPromise(evidence()(command, [root]))).state).toBe(
+      "valid"
+    )
+    const unconfirmed = receipt(
+      "unconfirmed",
+      "run_command",
+      await Effect.runPromise(
+        terminalToolResult(
+          Effect.fail(
+            new TerminalRuntimeError({ operation: "run", cause: "offline" })
+          )
+        )
+      )
+    )
+    expect(
+      await Effect.runPromise(evidence()(unconfirmed, [root]))
+    ).toMatchObject({
+      state: "invalid",
+      detail: "The tool recorded an error.",
+    })
     const failed = receipt("1", "run_code", {
       content: [
         {
@@ -277,3 +318,29 @@ it.each(["not_found", "unavailable"] as const)(
     ).toBe(true)
   }
 )
+
+it("rejects a saved successful execution with an empty error", async () => {
+  const evidence = planEvidence({
+    receipt: () => Effect.succeed(undefined),
+    execution: (id) =>
+      Effect.succeed({
+        id,
+        status: "succeeded",
+        output: { error: "", result: "", logs: "" },
+        input: { code: 'throw ""', data: "null" },
+        label: "run",
+        createdAt: 0,
+        finishedAt: 1,
+      }),
+    app: () => Effect.succeed(undefined),
+    files: () => Effect.succeed([]),
+    object: () => Effect.succeed(null),
+  })
+  expect(
+    (
+      await Effect.runPromise(
+        evidence({ kind: "execution", id: "run", revision: 0 }, ["root"])
+      )
+    ).state
+  ).toBe("invalid")
+})

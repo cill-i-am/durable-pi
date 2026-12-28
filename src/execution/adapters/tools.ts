@@ -34,7 +34,7 @@ export function executionTools(
           { signal: execution.abortSignal }
         )
         return {
-          isError: run.status !== "succeeded",
+          isError: run.status !== "succeeded" || run.output?.error !== null,
           output: [
             {
               type: "text" as const,

@@ -1,11 +1,17 @@
+import { runInNewContext } from "node:vm"
+
 import { Cause, Context, Effect, Exit, ManagedRuntime, Schema } from "effect"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { executeCode } from "../src/execution/adapters/dynamic-worker"
+import {
+  RUNNER_MODULE,
+  executeCode,
+} from "../src/execution/adapters/dynamic-worker"
 import { executionRequest } from "../src/execution/adapters/http"
 import { executionNativeOperation } from "../src/execution/adapters/interop"
 import { readOutput } from "../src/execution/adapters/output"
 import { ExecutionStore } from "../src/execution/adapters/sqlite"
+import { executionTools } from "../src/execution/adapters/tools"
 import { CodeInput, ExecutionStorageError } from "../src/execution/contracts"
 import { admitExecution } from "../src/execution/domain"
 import {
@@ -46,6 +52,72 @@ function fixture(
   }
 }
 describe("Code execution", () => {
+  it.each([
+    ['throw ""', "Code threw an empty error."],
+    ["throw []", "Code threw an empty error."],
+    ['throw new Error("broken")', "broken"],
+    ['return ""', null],
+  ] as const)(
+    "records the worker outcome for %s through the tool and ledger",
+    async (code, error) => {
+      const runner = runInNewContext(
+        RUNNER_MODULE.replace("export default", "const runner =").replace(
+          "await import('user.js')",
+          "({ default: async () => { " + code + " } })"
+        ) + "\nrunner",
+        { Response }
+      ) as { fetch: (request: Request) => Promise<Response> }
+      const f = fixture({
+        run: (request) =>
+          executeCode(
+            { load: () => ({ getEntrypoint: () => runner }) },
+            request
+          ),
+      })
+      const [tool] = executionTools(f.execution, run)
+      const result = (await Reflect.apply(tool!.execute, undefined, [
+        { code, data: "null" },
+        { taskId: "test" },
+        {},
+      ])) as { isError: boolean; output: { text: string }[] }
+      const expected = {
+        id: "code:test",
+        status: error === null ? "succeeded" : "failed",
+        output: { error, result: error === null ? '""' : "", logs: "" },
+      }
+      expect(result.isError).toBe(error !== null)
+      expect(JSON.parse(result.output[0]!.text)).toEqual(expected)
+      expect(await run(f.repository.get(expected.id))).toMatchObject(expected)
+    }
+  )
+  it("flags a replayed empty error without executing the saved code again", async () => {
+    const invoke = vi.fn(() => Effect.succeed(output))
+    const f = fixture({ run: invoke })
+    const saved = {
+      id: "code:test",
+      input: { code: 'throw ""', data: "null" },
+      label: "run",
+      createdAt: 0,
+      finishedAt: 1,
+      status: "succeeded",
+      output: { result: "", logs: "", error: "" },
+    }
+    f.db.run(
+      "INSERT INTO code_runs VALUES (?,?,?)",
+      saved.id,
+      0,
+      JSON.stringify(saved)
+    )
+    const [tool] = executionTools(f.execution, run)
+    expect(
+      await Reflect.apply(tool!.execute, undefined, [
+        saved.input,
+        { taskId: "test" },
+        {},
+      ])
+    ).toMatchObject({ isError: true })
+    expect(invoke).not.toHaveBeenCalled()
+  })
   it("persists admission before dispatch and reuses the same operation across retries", async () => {
     const invoke = vi.fn(() =>
       Effect.sync(() => {

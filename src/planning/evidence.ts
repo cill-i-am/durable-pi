@@ -61,8 +61,7 @@ export function planEvidence<TRequirements>(
           return value(
             ref.revision === 0 &&
               run?.status === "succeeded" &&
-              !!run.output &&
-              !run.output.error,
+              run.output?.error === null,
             "Saved code execution result; semantic correctness is agent-reported."
           )
         }
