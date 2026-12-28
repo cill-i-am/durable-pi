@@ -7,6 +7,7 @@ import {
   originalAgent,
   type AgentProfile,
 } from "../src/agents/domain"
+import { taskTools } from "../src/tasks/adapters/tools"
 import { taskCommand } from "../src/tasks/commands"
 import { parseTaskHandle, taskError, type Task } from "../src/tasks/contracts"
 import { taskDirectory } from "../src/tasks/directory"
@@ -120,4 +121,50 @@ it("shows partial unavailability honestly, while rejecting malformed or misbound
       homeAgentId
     )
   ).rejects.toThrow("another task")
+})
+
+it("distinguishes the stored all slug from intentional account-wide reads", async () => {
+  let all: AgentProfile = { ...profiles[1]!, name: "All", slug: "all" }
+  const list = vi.fn(async (_agent: AgentProfile) => [task])
+  const run = taskDirectory({
+    profiles: async () => [profiles[0]!, all],
+    list,
+    stop: vi.fn(),
+  })
+  const tool = taskTools((command) => run(command, homeAgentId)).find(
+    (t) => t.name === "list_tasks"
+  )!
+  const execute = (args: { agent?: string }) =>
+    tool.execute(
+      args as never,
+      {} as never,
+      { abortSignal: new AbortController().signal } as never
+    )
+  await execute({ agent: "@all" })
+  expect(list).toHaveBeenCalledExactlyOnceWith(all)
+  list.mockClear()
+  await run(taskCommand("STATUS @all")!, homeAgentId)
+  expect(list).toHaveBeenCalledExactlyOnceWith(all)
+  list.mockClear()
+  await execute({ agent: "all" })
+  expect(list.mock.calls).toEqual([[profiles[0]], [all]])
+  list.mockClear()
+  await execute({})
+  expect(list.mock.calls).toEqual([[profiles[0]], [all]])
+  list.mockClear()
+  await run(taskCommand("STATUS all")!, homeAgentId)
+  expect(list.mock.calls).toEqual([[profiles[0]], [all]])
+  list.mockClear()
+  await run(taskCommand("STATUS")!, homeAgentId)
+  expect(list).toHaveBeenCalledExactlyOnceWith(profiles[0])
+  list.mockClear()
+  all = { ...all, status: "archived" }
+  await expect(execute({ agent: "@all" })).rejects.toHaveProperty(
+    "_tag",
+    "TaskControlError"
+  )
+  await expect(
+    run(taskCommand("STATUS @all")!, homeAgentId)
+  ).rejects.toHaveProperty("_tag", "TaskControlError")
+  expect(list).not.toHaveBeenCalled()
 })

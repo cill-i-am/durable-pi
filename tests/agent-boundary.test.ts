@@ -598,3 +598,20 @@ it("actor disposal joins terminal response cleanup before releasing its Layer", 
     await runtime.dispose()
   }
 })
+
+it.effect(
+  "reserves the all slug for new agents and preserves existing aliases",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* fixture()
+      const input = { ...details(), name: "All" }
+      expect((yield* f.catalog.create(input)).slug).toBe("all-2")
+      f.db.run("UPDATE agent_catalog SET slug='all' WHERE id=?", input.id)
+      const reopened = yield* fixture(f.db)
+      expect(yield* reopened.catalog.create(input)).toMatchObject({
+        id: input.id,
+        slug: "all",
+        revision: 0,
+      })
+    })
+)

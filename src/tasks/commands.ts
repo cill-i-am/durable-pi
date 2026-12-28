@@ -19,4 +19,4 @@ export function taskCommand(body: string): TaskCommand | undefined {
     : { action: "help" }
 }
 export const taskHelp =
-  "Send STATUS for this agent, STATUS all for your agents, or STATUS <agent slug>. To stop specific work, copy its handle from STATUS and send STOP <handle>."
+  "Send STATUS for this agent, STATUS all for your agents, or STATUS <agent slug>. Use STATUS @all for the single agent with slug all. To stop specific work, copy its handle from STATUS and send STOP <handle>."
