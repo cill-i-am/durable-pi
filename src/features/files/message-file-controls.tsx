@@ -17,7 +17,7 @@ export function MessageFileControls({
       <VoiceRecorder
         key={files.agentId}
         disabled={disabled}
-        onRecorded={(file) => files.upload([file], true)}
+        onRecorded={(file) => files.upload([file], true, "recording")}
       />
     </>
   )

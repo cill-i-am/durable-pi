@@ -19,6 +19,7 @@ const start = Schema.Struct({
   requests: Schema.Array(UploadRequest),
   capacity: Schema.Int,
   retry: Schema.Boolean,
+  recording: Schema.optionalKey(Schema.Boolean),
   reply,
 })
 const context = Schema.Struct({
@@ -27,6 +28,28 @@ const context = Schema.Struct({
   reply: Schema.NullOr(reply),
   error: Schema.String,
 })
+function retainRecording(
+  current: typeof context.Type,
+  event: typeof start.Type,
+  error: string
+) {
+  const [request] = event.requests
+  if (
+    !event.recording ||
+    event.retry ||
+    event.requests.length !== 1 ||
+    !request?.attach ||
+    current.attempts.some((item) => item.id === request.id)
+  )
+    return null
+  return {
+    ...current,
+    attempts: [
+      ...current.attempts,
+      { ...request, status: "failed" as const, error },
+    ],
+  }
+}
 export function uploadsMachine(
   upload: (attempt: UploadRequest) => Effect.Effect<FileInfo, unknown>,
   publish: (attempt: UploadRequest, file: FileInfo) => Effect.Effect<void>
@@ -64,6 +87,14 @@ export function uploadsMachine(
       CLEAR_ERROR: ({ context }) => ({ context: { ...context, error: "" } }),
       START: (args, enq) => {
         enq(args.actions.answer, { ...args, params: args.event.reply })
+        return {
+          context:
+            retainRecording(
+              args.context,
+              args.event,
+              "Retry this recording after the other upload finishes."
+            ) ?? args.context,
+        }
       },
       DISMISS: ({ context, event }) => ({
         context: {
@@ -100,6 +131,12 @@ export function uploadsMachine(
               event.requests.length > event.capacity
             ) {
               enq(args.actions.answer, { ...args, params: event.reply })
+              const retained = retainRecording(
+                context,
+                event,
+                "Remove a message attachment before retrying this recording."
+              )
+              if (retained) return { context: retained }
               return {
                 context: {
                   ...context,

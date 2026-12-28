@@ -9,7 +9,10 @@ import {
   openVoiceCapture,
   type VoicePlatform,
 } from "../src/features/files/voice-capture"
-import { voiceRecorderMachine } from "../src/features/files/voice-recorder.machine"
+import {
+  voiceRecorderMachine,
+  voiceReloadReason,
+} from "../src/features/files/voice-recorder.machine"
 import { MAX_FILE_BYTES } from "../src/workspace/files"
 
 function gate<T>() {
@@ -266,12 +269,15 @@ it("one failed track release still stops remaining tracks and blocks reacquisiti
   await f.event("START")
   f.permission.resolve(f.stream)
   await f.state("recording")
+  expect(voiceReloadReason(f.actor.getSnapshot())).toContain("Finish")
   await f.event("CANCEL")
   await f.state("blocked")
   expect(other).toHaveBeenCalledTimes(1)
   await f.event("START")
   expect(f.platform.acquire).toHaveBeenCalledTimes(1)
+  const reason = voiceReloadReason(f.actor.getSnapshot())
   await expect(f.close()).rejects.toBeDefined()
+  expect(reason).toBeNull()
 })
 
 effectIt.effect(
