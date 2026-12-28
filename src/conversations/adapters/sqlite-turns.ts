@@ -513,7 +513,7 @@ export class ConversationStore implements ConversationLedger {
         )
         const existing = yield* this.get(input.operationId)
         if (existing) {
-          yield* attempt(() => Domain.requireReplay(existing, input, creation))
+          yield* attempt(() => Domain.requireReplay(existing, creation))
           return { turn: existing, accepted: false }
         }
         const resumed =

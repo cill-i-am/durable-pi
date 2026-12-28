@@ -31,17 +31,8 @@ export function submissionIdentity(
     ...(input.files?.length ? { files: input.files } : {}),
   })
 }
-export function requireReplay(
-  existing: Turn,
-  input: Submission,
-  creation: string
-) {
-  if (
-    existing.creation
-      ? existing.creation !== creation
-      : existing.text !== input.text ||
-        (input.mode ?? "followUp") !== "followUp"
-  )
+export function requireReplay(existing: Turn, creation: string) {
+  if (existing.creation !== creation)
     throw new ConversationConflict({
       message: "That operation ID belongs to another message.",
     })
