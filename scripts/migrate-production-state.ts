@@ -67,6 +67,13 @@ await Effect.runPromise(
     if (apply) {
       for (const entry of entries) yield* remote.set(entry)
       yield* remote.setOutput({ ...target, value: output })
+      const writtenOutput = yield* remote.getOutput(target)
+      if (
+        writtenOutput === undefined ||
+        !isDeepStrictEqual(encodeState(output), encodeState(writtenOutput))
+      ) {
+        throw new Error("Migration verification failed: stack output")
+      }
       for (const entry of entries) {
         if (
           !isDeepStrictEqual(
