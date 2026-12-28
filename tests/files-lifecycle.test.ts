@@ -55,6 +55,7 @@ it.effect(
         duplicate = yield* Deferred.make<void>()
       yield* send(actor, {
         type: "START",
+        recording: false,
         requests: [input],
         capacity: 4,
         retry: false,
@@ -63,6 +64,7 @@ it.effect(
       yield* Deferred.await(started)
       yield* send(actor, {
         type: "START",
+        recording: false,
         requests: [input],
         capacity: 4,
         retry: false,
@@ -77,6 +79,7 @@ it.effect(
       const retry = yield* Deferred.make<void>()
       yield* send(actor, {
         type: "START",
+        recording: false,
         requests: [failed],
         capacity: 4,
         retry: true,
@@ -109,6 +112,7 @@ it.effect(
       const input = request()
       yield* send(actor, {
         type: "START",
+        recording: false,
         requests: [{ ...input, file: {} }],
         capacity: 4,
         retry: false,
@@ -120,7 +124,14 @@ it.effect(
         [[input], 0, false],
       ] as const) {
         const reply = yield* Deferred.make<void>()
-        yield* send(actor, { type: "START", requests, capacity, retry, reply })
+        yield* send(actor, {
+          type: "START",
+          recording: false,
+          requests,
+          capacity,
+          retry,
+          reply,
+        })
         yield* Deferred.await(reply)
       }
       expect(calls).toBe(0)
@@ -146,6 +157,7 @@ it.effect(
       const reply = yield* Deferred.make<void>()
       yield* send(actor, {
         type: "START",
+        recording: false,
         requests: [
           { ...request(), file: new File([], "empty.txt") },
           {
@@ -183,6 +195,7 @@ it.effect(
       const reply = yield* Deferred.make<void>()
       yield* send(actor, {
         type: "START",
+        recording: false,
         requests: [
           request(),
           { ...request(), id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" },
@@ -277,6 +290,7 @@ it.effect(
       ).pipe(Scope.provide(scope))
       yield* send(actor, {
         type: "START",
+        recording: false,
         requests: [request()],
         capacity: 4,
         retry: false,
