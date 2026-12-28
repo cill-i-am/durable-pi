@@ -100,7 +100,6 @@ test("an unsent app form retains its exact DOM across tool switches and hide unt
   await expect(
     page.getByRole("tabpanel", { name: "Apps", exact: true })
   ).toBeVisible()
-  // Reopening restores the selected tool and the exact unsent form.
   await retained()
   await selectTab(page, "Apps", isMobile)
   await retained()

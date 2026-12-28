@@ -264,7 +264,6 @@ test("tooltips ignore a brief pointer pass, then open after dwell and share the 
   await pauseTooltipClock(page)
   const notes = page.getByRole("button", { name: "Family notes", exact: true })
   const lists = page.getByRole("button", { name: "Shared lists", exact: true })
-  // Base UI 1.9 renders a visual hint, without adding role="tooltip".
   const tooltip = page.locator('[data-slot="tooltip-content"]')
   await moveTo(page, notes)
   await page.clock.runFor(40)
