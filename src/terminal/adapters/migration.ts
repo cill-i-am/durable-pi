@@ -442,27 +442,30 @@ export class TerminalMigration {
         page.first,
         page.last
       )
+      const files: Checkpoint[] = []
       const normalized = rows.map((row) => {
         const checkpoint = checkpointRow(page.table, row, this.owner)
-        return checkpoint
-          ? {
-              ...row,
-              record: JSON.stringify({
-                ...JSON.parse(String(row.record)),
-                key:
-                  "terminal/" +
-                  receipt.owner +
-                  "/" +
-                  checkpoint.key.slice(("terminal/" + this.owner + "/").length),
-              }),
-            }
-          : row
+        if (!checkpoint) return row
+        files.push(checkpoint)
+        return {
+          ...row,
+          record: JSON.stringify({
+            ...JSON.parse(String(row.record)),
+            key:
+              "terminal/" +
+              receipt.owner +
+              "/" +
+              checkpoint.key.slice(("terminal/" + this.owner + "/").length),
+          }),
+        }
       })
       if (
         normalized.length !== page.rows ||
         (await digest(encode(normalized))) !== page.sha256
       )
         throw new Error("Migration state checksum mismatch")
+      for (const file of files)
+        await this.read(file.key, file.size, file.sha256, MAX_CHECKPOINT)
     }
     return { verified: true, sha256: receipt.sha256, counts: manifest.counts }
   }
