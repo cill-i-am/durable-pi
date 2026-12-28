@@ -321,50 +321,38 @@ test("hidden or inert mounted frames reject actions and retain their draft", asy
     "data-base-ui-inert",
     "aria-hidden",
   ]) {
-    await page.evaluate(
-      ({ boundary, channel }) =>
-        new Promise<void>((resolve) => {
-          const frame = document.querySelector("iframe")!
-          const host = frame.closest("section")!
-          const expected = `${450 + boundary.length}px`
-          // Latch delivery: the real ResizeObserver can immediately replace this height.
-          const checkpoint = new MutationObserver((records) => {
+    await page.evaluate((boundary) => {
+      const host = document.querySelector("iframe")!.closest("section")!
+      if (boundary === "display") host.style.display = "none"
+      else host.setAttribute(boundary, boundary === "aria-hidden" ? "true" : "")
+    }, boundary)
+    // Resize notifications can coalesce before React commits. READY gets a
+    // direct reply from the same actor after the attempted action.
+    const enabled = await frame.locator("body").evaluate(
+      (_, channel) =>
+        new Promise<boolean>((resolve) => {
+          function receive(event: MessageEvent) {
             if (
-              frame.style.height === expected ||
-              records.some((record) =>
-                record.oldValue?.includes(`height: ${expected}`)
-              )
-            ) {
-              checkpoint.disconnect()
-              resolve()
-            }
-          })
-          checkpoint.observe(frame, {
-            attributes: true,
-            attributeFilter: ["style"],
-            attributeOldValue: true,
-          })
-          if (boundary === "display") host.style.display = "none"
-          else
-            host.setAttribute(
-              boundary,
-              boundary === "aria-hidden" ? "true" : ""
+              event.source !== parent ||
+              event.data?.channel !== channel ||
+              event.data.type !== "enabled"
             )
-          // The passive height follows the action through the actual bridge and actor.
-          for (const data of [
+              return
+            removeEventListener("message", receive)
+            resolve(event.data.enabled)
+          }
+          addEventListener("message", receive)
+          parent.postMessage(
             { channel, type: "action", name: "save", values: {} },
-            { channel, type: "height", height: 450 + boundary.length },
-          ])
-            window.dispatchEvent(
-              new MessageEvent("message", {
-                origin: "null",
-                source: frame.contentWindow,
-                data,
-              })
-            )
+            "*"
+          )
+          parent.postMessage({ channel, type: "height", height: 457 }, "*")
+          parent.postMessage({ channel, type: "height", height: 400 }, "*")
+          parent.postMessage({ channel, type: "ready" }, "*")
         }),
-      { boundary, channel }
+      channel
     )
+    expect(enabled).toBe(true)
     expect(
       await page.evaluate(() => {
         const { actions, renders } = (
@@ -373,6 +361,14 @@ test("hidden or inert mounted frames reject actions and retain their draft", asy
         return { actions, renders }
       })
     ).toEqual({ actions: 0, renders: 1 })
+    const height = 450 + boundary.length
+    await frame.locator("body").evaluate(
+      (_, { channel, height }) => {
+        parent.postMessage({ channel, type: "height", height }, "*")
+      },
+      { channel, height }
+    )
+    await expect(page.locator("iframe")).toHaveCSS("height", `${height}px`)
     await page.evaluate((boundary) => {
       const host = document.querySelector("iframe")!.closest("section")!
       if (boundary === "display") host.style.removeProperty("display")

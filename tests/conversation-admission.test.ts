@@ -533,3 +533,49 @@ it.effect(
       expect(f.counters().notifications).toBe(0)
     })
 )
+
+it.effect("only replays a submission with a matching stored identity", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture
+    const submission = input()
+    expect(yield* f.admit(submission)).toMatchObject({ accepted: true })
+    expect(
+      yield* f.admit({
+        ...submission,
+        mode: "followUp",
+        profile: "auto",
+        files: [],
+      })
+    ).toMatchObject({ accepted: false })
+    const changed = [
+      { files: [crypto.randomUUID()] },
+      { profile: "deep" },
+      {
+        provenance: {
+          author: { kind: "agent", id: "peer" },
+          conversationId: "chat",
+          recipients: [],
+        },
+      },
+      { retryOf: crypto.randomUUID() },
+    ] as const
+    for (const creation of [undefined, null, ""]) {
+      if (creation !== undefined)
+        f.db.run(
+          "UPDATE chat_turns SET creation=? WHERE id=?",
+          creation,
+          submission.operationId
+        )
+      const before = yield* f.ledger.get(submission.operationId)
+      for (const change of creation === undefined
+        ? changed
+        : [...changed, {}]) {
+        expect(
+          yield* f.admit({ ...submission, ...change }).pipe(Effect.result)
+        ).toMatchObject(failure("ConversationConflict"))
+      }
+      expect(yield* f.ledger.get(submission.operationId)).toEqual(before)
+      expect(f.counters()).toEqual({ wakes: 2, notifications: 1 })
+    }
+  })
+)
