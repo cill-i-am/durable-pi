@@ -143,6 +143,17 @@ export class EmailStore {
       )
     )
   }
+  private requireInboxSpace(retained?: number) {
+    return Effect.gen({ self: this }, function* () {
+      if (
+        (retained !== undefined && retained >= EMAIL_MAX_RECORDS) ||
+        (yield* this.pending()).length >= EMAIL_MAX_PENDING
+      )
+        return yield* new EmailRejected({
+          message: "This agent's email inbox is full. Open Pi to review it.",
+        })
+    })
+  }
   receive(input: IncomingEmail, generation: number, discoveryDeadline: number) {
     return this.atomic(() =>
       Effect.gen({ self: this }, function* () {
@@ -163,13 +174,7 @@ export class EmailStore {
         const [totals] = yield* this.query((orm) =>
           orm.select({ total: count() }).from(emailMessages)
         )
-        if (
-          totals!.total >= EMAIL_MAX_RECORDS ||
-          (yield* this.pending()).length >= EMAIL_MAX_PENDING
-        )
-          return yield* new EmailRejected({
-            message: "This agent's email inbox is full. Open Pi to review it.",
-          })
+        yield* this.requireInboxSpace(totals!.total)
         if ((yield* Clock.currentTimeMillis) >= discoveryDeadline)
           return yield* new EmailUnavailable()
         yield* this.query((orm) =>
@@ -491,6 +496,7 @@ export class EmailStore {
             message:
               "This reply has reached its retry limit. Open the conversation in Pi.",
           })
+        yield* this.requireInboxSpace()
         if ((yield* Clock.currentTimeMillis) >= discoveryDeadline)
           return yield* new EmailUnavailable()
         yield* this.query((orm) =>
