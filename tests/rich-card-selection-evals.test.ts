@@ -41,15 +41,27 @@ describe("adaptive card graders (synthetic evidence, not model evaluations)", ()
         (check) => check.pass
       )
     ).toBe(true)
-    cards[0]!.props.criteria = [
-      { label: "Cost", values: ["EUR 400", "EUR 55", "EUR 20"] },
-      { label: "Time", values: ["90 min", "60 min", "120 min"] },
-    ]
-    expect(
-      adaptiveDataChecks("three-way-decision", cards).every(
-        (check) => check.pass
-      )
-    ).toBe(false)
+    for (const [cost, valid] of [
+      ["40.00 EUR", true],
+      ["€40,00", true],
+      ["40", true],
+      ["EUR 400", false],
+      ["EUR -40", false],
+      ["USD 40", false],
+      ["40 GBP", false],
+      ["£40", false],
+      ["40 km", false],
+      ["40 EUR 50", false],
+    ] as const) {
+      cards[0]!.props.criteria = [
+        { label: "Cost", values: [cost, "EUR 55", "EUR 20"] },
+        { label: "Time", values: ["90 min", "60 min", "120 min"] },
+      ]
+      expect(
+        adaptiveDataChecks("three-way-decision", cards)[0]!.pass,
+        cost
+      ).toBe(valid)
+    }
   })
   it("rejects a repeated rich card even if its display title changes", () => {
     const cards = cardsFor("chart")
@@ -179,6 +191,36 @@ describe("adaptive card graders (synthetic evidence, not model evaluations)", ()
     expect(
       adaptiveDataChecks("grouped-summary", wrong).every((check) => check.pass)
     ).toBe(false)
+  })
+  it("requires a visible offer disclaimer independent of merchant and URL", () => {
+    const cards = structuredClone(cardsFor("shopping"))
+    const props = cards[0]!.props
+    const product = (props.products as Record<string, unknown>[])[0]!
+    props.products = [product]
+    props.source = { label: "Example retailer A", url: null }
+    props.asOf = "Today"
+    const grade = () => adaptiveDataChecks("single-offer", cards)[0]!.pass
+    expect(grade()).toBe(true)
+    product.availability = "In stock"
+    expect(grade()).toBe(false)
+    props.source = { label: "Example data", url: null }
+    expect(grade()).toBe(true)
+  })
+  it.each([
+    ["question-single", ["Train Car Bus", "Walk", "Cycle"]],
+    ["question-single", ["Car", "Car hire", "Train"]],
+    ["question-single", ["Business", "Car", "Train"]],
+    ["question-multiple", ["Comfort Battery Noise", "Weight", "Price"]],
+  ] as const)("requires distinct options for %s", (id, labels) => {
+    const cards = Object.values(
+      answerResult("Question", {
+        question: "Which?",
+        description: "Choose.",
+        multiple: id === "question-multiple",
+        options: labels.map((label) => ({ label, description: "" })),
+      }).spec.elements
+    )
+    expect(adaptiveDataChecks(id, cards)[0]!.pass).toBe(false)
   })
   it("checks choice modes, exact labels and count", () => {
     const question = answerResult("Question", {
