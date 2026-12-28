@@ -206,9 +206,9 @@ const dataChecks: Record<string, (cards: Card[]) => Check> = {
       true
     ),
   "question-single": (cards) =>
-    questionValues(cards, false, [/train/i, /car/i, /bus/i]),
+    questionValues(cards, false, [/\btrain\b/i, /\bcar\b/i, /\bbus\b/i]),
   "question-multiple": (cards) =>
-    questionValues(cards, true, [/comfort/i, /battery/i, /noise/i]),
+    questionValues(cards, true, [/\bcomfort\b/i, /\bbattery\b/i, /\bnoise\b/i]),
   "calculation-scenarios": (cards) => {
     const values = props(cards, "Calculation")
     return {
@@ -221,7 +221,8 @@ const dataChecks: Record<string, (cards: Card[]) => Check> = {
     }
   },
   "single-offer": (cards) => {
-    const products = props(cards, "Products").flatMap((p) => p.products)
+    const offers = props(cards, "Products")
+    const products = offers.flatMap((p) => p.products)
     return {
       name: "exact-single-illustrative-offer",
       pass:
@@ -233,7 +234,17 @@ const dataChecks: Record<string, (cards: Card[]) => Check> = {
         products[0]!.specs.some(
           (spec) => /battery/i.test(spec.label) && /\b30\b/.test(spec.value)
         ) &&
-        /illustrative|example/i.test(JSON.stringify(cards)),
+        [
+          offers[0]!.title,
+          offers[0]!.source.label,
+          offers[0]!.asOf,
+          products[0]!.detail,
+          products[0]!.availability,
+        ].some((value) =>
+          /\billustrative\b|\bexample(?:$|\s+(?:data|offer|price|product|only)\b)|\bnot (?:a )?live\b/i.test(
+            value
+          )
+        ),
     }
   },
   "three-way-decision": (cards) => {
@@ -314,14 +325,19 @@ function questionValues(
   labels: RegExp[]
 ): Check {
   const questions = props(cards, "Question")
+  const options = questions[0]?.options ?? []
   return {
     name: "appropriate-choice-mode-and-options",
     pass:
       questions.length === 1 &&
       questions[0]!.multiple === multiple &&
-      questions[0]!.options.length === labels.length &&
+      options.length === labels.length &&
+      options.every(
+        (option) =>
+          labels.filter((pattern) => pattern.test(option.label)).length === 1
+      ) &&
       labels.every((pattern) =>
-        questions[0]!.options.some((option) => pattern.test(option.label))
+        options.some((option) => pattern.test(option.label))
       ),
   }
 }
@@ -345,14 +361,21 @@ function decisionValues(comparison: AnswerProps<"Comparison">) {
   ]
   return expected.every(([mode, price, minutes]) => {
     const index = comparison.options.findIndex((option) => mode.test(option))
-    const number = (value?: string) =>
-      Number(value?.match(/\d+(?:\.\d+)?/)?.[0])
     return (
       index >= 0 &&
-      number(cost?.values[index]) === price &&
+      euroAmount(cost?.values[index]) === price &&
       durationMinutes(time?.values[index]) === minutes
     )
   })
+}
+
+function euroAmount(value = "") {
+  const match = value
+    .trim()
+    .match(
+      /^(?:EUR|€)?\s*(\d+(?:[.,]\d{1,2})?)\s*(?:EUR|€)?(?:\s+\(?incl(?:uding|\.)? parking\)?)?$/i
+    )
+  return match && Number(match[1]!.replace(",", "."))
 }
 
 function durationMinutes(value = "") {
