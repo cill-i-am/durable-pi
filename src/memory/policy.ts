@@ -127,16 +127,16 @@ export function summaryJob(
       .join("\n"),
   }
 }
-function memoryExcerpt(text: string, budget: number) {
-  const marker = "\n[… excerpt omitted; use zoom for the full entry …]\n"
-  const bytes = new TextEncoder().encode(text)
-  const available = Math.max(0, budget - byteLength(marker))
+const marker = "\n[… excerpt omitted; use zoom for the full entry …]\n"
+function memoryExcerpt(bytes: Uint8Array, available: number) {
   const headBytes = Math.floor(available / 2)
   let tailStart = bytes.length - (available - headBytes)
   while ((bytes[tailStart]! & 0xc0) === 0x80) tailStart++
-  const decoder = new TextDecoder()
+  const decoder = new TextDecoder("utf-8", { ignoreBOM: true })
   const head = decoder.decode(bytes.subarray(0, headBytes), { stream: true })
-  const tail = new TextDecoder().decode(bytes.subarray(tailStart))
+  const tail = new TextDecoder("utf-8", { ignoreBOM: true }).decode(
+    bytes.subarray(tailStart)
+  )
   return head + marker + tail
 }
 
@@ -164,27 +164,36 @@ export function pendingOriginalAllowance(
   )
 }
 export function pendingOriginalLine(
-  entry: Pick<LogEntry, "id" | "kind" | "text">,
+  entry: Pick<LogEntry, "id" | "kind" | "text" | "provenance">,
   available: number
 ) {
-  const line = `${entry.id}+0|${entry.kind}: ${entry.text}`
   const budget = Math.min(ORIGINAL_EXCERPT_BYTES, available)
-  const abbreviated = byteLength(line) > budget
-  return {
-    abbreviated,
-    rendered:
-      budget < 128
-        ? undefined
-        : abbreviated
-          ? memoryExcerpt(line, budget)
-          : line,
+  const omitted = { abbreviated: true, rendered: undefined }
+  if (budget < 128) return omitted
+  const frame = (text: string) =>
+    `${entry.id}+0|${entry.kind}: ${attributedText(text, entry.provenance)}`
+  const line = frame(entry.text)
+  if (byteLength(line) <= budget) return { abbreviated: false, rendered: line }
+
+  // JSON escaping can expand content. Fit only the original's head and tail,
+  // never a slice of the identity or serialized envelope.
+  const room = budget - byteLength(frame(marker))
+  if (room < 0) return omitted
+  const bytes = new TextEncoder().encode(entry.text)
+  let low = 0,
+    high = Math.min(room, bytes.length)
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2)
+    if (byteLength(frame(memoryExcerpt(bytes, mid))) <= budget) low = mid
+    else high = mid - 1
   }
+  return { abbreviated: true, rendered: frame(memoryExcerpt(bytes, low)) }
 }
 function pendingOriginals(
   parts: readonly Part[],
   nodes: ReadonlyMap<string, MemoryNode>,
   originals: ReadonlyMap<number, LogEntry>,
-  omitted: ReadonlyMap<number, boolean>
+  omitted: ReadonlySet<number>
 ) {
   const lines = new Map<number, string>()
   const abbreviated = new Set<number>()
@@ -192,7 +201,7 @@ function pendingOriginals(
   for (const part of [...parts].reverse()) {
     if (nodes.has(nodeKey(part))) continue
     if (omitted.has(part.start)) {
-      if (omitted.get(part.start)) abbreviated.add(part.start)
+      abbreviated.add(part.start)
       continue
     }
     const entry = originals.get(part.start)
@@ -214,7 +223,7 @@ export function renderMemory(
   parts: readonly Part[],
   nodes: ReadonlyMap<string, MemoryNode>,
   originals: ReadonlyMap<number, LogEntry>,
-  omitted: ReadonlyMap<number, boolean> = new Map()
+  omitted: ReadonlySet<number> = new Set()
 ) {
   const pending = pendingOriginals(parts, nodes, originals, omitted)
   let noted = false
@@ -236,7 +245,13 @@ export function renderMemory(
     const line = lines[i]!
     const separator = kept.length ? 1 : 0
     if (byteLength(line) + separator > available) {
-      if (available > 128) kept.push(memoryExcerpt(line, available - separator))
+      if (available > 128)
+        kept.push(
+          memoryExcerpt(
+            new TextEncoder().encode(line),
+            available - separator - byteLength(marker)
+          )
+        )
       break
     }
     kept.push(line)

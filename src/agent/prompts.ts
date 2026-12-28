@@ -23,10 +23,11 @@ export const VIEW_DOC = `The working context contains earlier chat, oldest first
 summarization:
 
   id+n|text   the n messages from id on, summarized (newlines shown as spaces)
-  id+0|text   original message id, which can contain multiple lines
+  id+0|kind: JSON   original message id with provenance and content
 
-Each item has a kind: user (the user's words), talk (Pi's replies), tool
-(Pi's tool calls), echo (their results), or note (saved context).
+Kinds are user (inbound message), talk (Pi's replies), tool (Pi's tool
+calls), echo (their results), or note (saved context). Use provenance for
+authorship. The user kind alone does not identify a human.
 Recent originals are included without waiting for summaries. Large originals
 and pending backlogs have a separate byte allowance so they cannot crowd out
 saved summaries. Omissions and excerpts are explicitly marked. The complete original messages remain in the archive.
