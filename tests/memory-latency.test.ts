@@ -223,7 +223,7 @@ it.effect("preserves a leading byte-order mark in pending originals", () =>
     const original = "\uFEFFfile contents"
     yield* memory.append("bom", "user", original)
     expect(yield* memory.render()).toBe(
-      `<chat>\n0+0|user: ${original}\n</chat>`
+      `<chat>\n0+0|user: {"provenance":{"author":{"kind":"unknown"}},"content":"${original}"}\n</chat>`
     )
     expect((yield* memory.entry(0))?.text).toBe(original)
   })

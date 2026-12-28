@@ -74,11 +74,12 @@ const ORIGINAL_READ_ROWS = 8
 const PendingMetadata = Schema.Struct({
   id: NonNegativeInteger,
   kind: LogKind,
-  bytes: NonNegativeInteger,
+  provenanceBytes: NonNegativeInteger,
 })
 const PendingText = Schema.Struct({
   id: NonNegativeInteger,
   hex: Schema.String,
+  provenance: Schema.optional(MessageProvenance),
 })
 const decodeOriginal = (hex: string) =>
   new TextDecoder("utf-8", { ignoreBOM: true }).decode(
@@ -977,7 +978,7 @@ class SqliteMemory implements MemoryLedger {
                   .select({
                     id: t.memoryLog.id,
                     kind: t.memoryLog.kind,
-                    bytes: sql<number>`length(cast(${t.memoryLog.text} as blob))`,
+                    provenanceBytes: sql<number>`coalesce(length(cast(${t.memoryLog.provenance} as blob)), 0)`,
                   })
                   .from(t.memoryView)
                   .leftJoin(
@@ -998,21 +999,23 @@ class SqliteMemory implements MemoryLedger {
                   .orderBy(desc(t.memoryLog.id))
               )
         const originals = new Map<number, LogEntry>()
-        const omitted = new Map<number, boolean>()
-        const texts = new Map<number, string>()
+        const omitted = new Set<number>()
+        const texts = new Map<number, typeof PendingText.Type>()
         let available = Policy.pendingOriginalAllowance(parts, nodes)
+        const fitsIdentity = (row: typeof PendingMetadata.Type) =>
+          row.provenanceBytes <=
+          Math.min(available, Policy.ORIGINAL_EXCERPT_BYTES)
         for (let index = 0; index < metadata.length; index++) {
           const row = metadata[index]!
-          if (available < 128) {
-            omitted.set(
-              row.id,
-              row.bytes + byteLength(`${row.id}+0|${row.kind}: `) > available
-            )
+          if (available < 128 || !fitsIdentity(row)) {
+            omitted.add(row.id)
             continue
           }
           if (!texts.has(row.id)) {
+            texts.clear()
             const ids = metadata
               .slice(index, index + ORIGINAL_READ_ROWS)
+              .filter(fitsIdentity)
               .map((entry) => entry.id)
             // Slice bytes, not SQLite text (whose length/substr stop at NUL).
             // Hex transports split UTF-8 safely. Any replacement at the joined
@@ -1021,30 +1024,33 @@ class SqliteMemory implements MemoryLedger {
               orm
                 .select({
                   id: t.memoryLog.id,
+                  provenance: t.memoryLog.provenance,
                   hex: sql<string>`hex(case when length(cast(${t.memoryLog.text} as blob)) > 8192 then substr(cast(${t.memoryLog.text} as blob),1,4096) || substr(cast(${t.memoryLog.text} as blob),-4096) else cast(${t.memoryLog.text} as blob) end)`,
                 })
                 .from(t.memoryLog)
                 .where(inArray(t.memoryLog.id, ids))
             )
-            for (const entry of rows)
-              texts.set(entry.id, decodeOriginal(entry.hex))
+            for (const entry of rows) texts.set(entry.id, entry)
           }
-          const text = texts.get(row.id)
-          if (text === undefined)
+          const original = texts.get(row.id)
+          if (original === undefined)
             return yield* Effect.die(
               new Error("Memory lost a committed working-context original")
             )
           const entry = {
             id: row.id,
             kind: row.kind,
-            text,
+            text: decodeOriginal(original.hex),
+            provenance: original.provenance,
             source: "",
             date: "",
           }
-          originals.set(row.id, entry)
           const selected = Policy.pendingOriginalLine(entry, available)
-          if (selected.rendered !== undefined)
+          if (selected.rendered === undefined) omitted.add(row.id)
+          else {
+            originals.set(row.id, entry)
             available -= byteLength(selected.rendered) + 1
+          }
         }
         return Policy.renderMemory(parts, nodes, originals, omitted)
       })

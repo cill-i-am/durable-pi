@@ -21,7 +21,7 @@ describe("lossless memory", () => {
     Effect.runSync(memory.append("one", "user", original))
     Effect.runSync(memory.append("one", "user", original))
     expect(Effect.runSync(memory.total())).toBe(1)
-    expect(Effect.runSync(memory.render())).toContain(original)
+    expect(Effect.runSync(memory.render())).toContain(JSON.stringify(original))
     expect(Effect.runSync(memory.settled())).toBe(false)
     Effect.runSync(memory.saveNode({ start: 0, count: 1 }, "user: clovers"))
     expect(Effect.runSync(memory.zoom(0, 1))).toBe(`0+0|user: ${original}`)
@@ -251,7 +251,9 @@ it("uses saved summaries alongside pending originals without publishing syntheti
   const before = Effect.runSync(memory.watermark())
   const rendered = Effect.runSync(memory.render())
   expect(rendered).toContain("0+1|Saved older summary")
-  expect(rendered).toContain("1+0|talk: Recent exact reply €42.75 🍀")
+  expect(rendered).toContain(
+    '1+0|talk: {"provenance":{"author":{"kind":"unknown"}},"content":"Recent exact reply €42.75 🍀"}'
+  )
   expect(rendered).not.toContain("Old raw message")
   expect(Effect.runSync(memory.watermark())).toEqual(before)
   expect(Effect.runSync(Effect.runSync(makeSqliteMemory(db)).render())).toBe(
