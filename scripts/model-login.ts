@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto"
-import { readFile, writeFile, chmod } from "node:fs/promises"
+import { writeFile } from "node:fs/promises"
 import { stdin, stdout } from "node:process"
 import { createInterface } from "node:readline/promises"
 
 import type { Credential, CredentialStore } from "@earendil-works/pi-ai"
 import { createModels } from "@earendil-works/pi-ai/models"
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai"
+
+import { readOptionalFile, saveModelCredential } from "./model-credential-file"
 
 let stored: Credential | undefined
 const credentials: CredentialStore = {
@@ -22,14 +24,12 @@ const credentials: CredentialStore = {
 }
 const models = createModels({ credentials })
 models.setProvider(openaiProvider())
+const deviceFile = ".agent-device-id.local"
+const existing = await readOptionalFile(deviceFile)
+const deviceId = existing?.trim() ?? randomUUID()
+if (existing === undefined)
+  await writeFile(deviceFile, deviceId, { mode: 0o600, flag: "wx" })
 const terminal = createInterface({ input: stdin, output: stdout })
-let deviceId: string
-try {
-  deviceId = (await readFile(".agent-device-id.local", "utf8")).trim()
-} catch {
-  deviceId = randomUUID()
-  await writeFile(".agent-device-id.local", deviceId, { mode: 0o600 })
-}
 try {
   await models.login(
     "openai",
@@ -47,21 +47,7 @@ try {
     { getDeviceId: () => deviceId }
   )
   if (!stored) throw new Error("Login did not complete")
-  let env = ""
-  try {
-    env = await readFile(".env", "utf8")
-  } catch {}
-  env = env
-    .split("\n")
-    .filter((line) => !line.startsWith("OPENAI_CREDENTIAL="))
-    .join("\n")
-    .trimEnd()
-  await writeFile(
-    ".env",
-    `${env}\nOPENAI_CREDENTIAL='${JSON.stringify(stored)}'\n`,
-    { mode: 0o600 }
-  )
-  await chmod(".env", 0o600)
+  await saveModelCredential(".env", stored)
   console.log(
     "ChatGPT connected. Credential saved to ignored .env. Redeploy to update the private Worker secret."
   )
