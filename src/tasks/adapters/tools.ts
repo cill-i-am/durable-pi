@@ -12,7 +12,7 @@ export function taskTools(
     defineTool({
       name: "list_tasks",
       description:
-        "List unfinished requests, bot-to-bot tasks and background groups, with actual state and stable stop handles. Choose all or one agent ID/slug. Read-only; do not poll repeatedly.",
+        "List unfinished requests, bot-to-bot tasks and background groups, with actual state and stable stop handles. Omit agent or pass all for all agents. Pass an ID or slug for one agent, using @all for the literal slug all. Read-only; do not poll repeatedly.",
       replay: "safe",
       parameters: ToolSchema.obj({
         agent: ToolSchema.opt(ToolSchema.str({ maxLength: 100 })),

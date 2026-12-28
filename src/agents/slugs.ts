@@ -6,9 +6,9 @@ export const AgentSlug = Schema.String.check(
 )
 export type AgentSlug = typeof AgentSlug.Type
 
-/** IDs and collection routes occupy the same URL segment as slugs. */
+/** Reserve actor IDs, collection routes and the STATUS all command. */
 export function allocateAgentSlug(name: string, occupied: Iterable<string>) {
-  const taken = new Set(["home", "new", "archived", ...occupied])
+  const taken = new Set(["home", "new", "archived", "all", ...occupied])
   const base =
     name
       .normalize("NFKD")

@@ -40,10 +40,11 @@ export function taskDirectory(host: {
       return `${profile.name}: ${result.title}\n${taskHandle(profile.id, result)}\n${result.terminal && result.state !== "cancellation-requested" ? `Current state: ${result.state}.` : `Stop requested. Current state: ${result.state}. Cancellation is still settling.`}\nStopping cannot undo actions already completed.`
     }
     const selector = command.agent ?? current
+    const slug = selector === "@all" ? "all" : selector
     const selected =
       selector === "all"
         ? profiles
-        : profiles.filter((p) => p.id === selector || p.slug === selector)
+        : profiles.filter((p) => p.id === selector || p.slug === slug)
     if (!selected.length)
       throw taskError(
         "not_found",
