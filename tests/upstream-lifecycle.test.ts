@@ -1,3 +1,5 @@
+import { getEventListeners } from "node:events"
+
 import { Cause, Effect } from "effect"
 import { afterEach, expect, it, vi } from "vitest"
 
@@ -214,4 +216,46 @@ it("retains joined cleanup reasons when releasing the diagnostic reader lock als
       "reader lock defect",
     ])
       expect(Cause.pretty(cause)).toContain(reason)
+})
+
+it("joins delayed admission and removes the listener if registering retained work throws", async () => {
+  vi.stubGlobal("IdentityTransformStream", TransformStream)
+  const admission = deferred<boolean>()
+  const defect = new Error("registration failed")
+  const controller = new AbortController()
+  const request = new Request("https://fixture/observe", {
+    signal: controller.signal,
+  })
+  const peer = {
+    observeUpstream: vi.fn((_id: string) => admission.promise),
+    releaseUpstream: vi.fn(async (_id: string) => {}),
+  }
+  const result = Effect.runPromiseExit(
+    upstreamDiagnostic(peer, request, () => {
+      throw defect
+    }).pipe(Effect.scoped)
+  )
+  try {
+    await turn()
+    expect(peer.observeUpstream).toHaveBeenCalledTimes(1)
+    expect(peer.releaseUpstream).not.toHaveBeenCalled()
+    admission.resolve(true)
+    const exit = await result
+    expect(exit._tag).toBe("Failure")
+    if (exit._tag === "Failure")
+      expect(
+        exit.cause.reasons.some(
+          (reason) => reason._tag === "Die" && reason.defect === defect
+        )
+      ).toBe(true)
+    expect(peer.releaseUpstream).toHaveBeenCalledTimes(1)
+    expect(peer.releaseUpstream).toHaveBeenCalledWith(
+      peer.observeUpstream.mock.calls[0]![0]
+    )
+    expect(getEventListeners(request.signal, "abort")).toHaveLength(0)
+  } finally {
+    admission.resolve(true)
+    controller.abort()
+    await result
+  }
 })

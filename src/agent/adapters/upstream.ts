@@ -80,16 +80,16 @@ export const upstreamDiagnostic = Effect.fn("Agent.upstreamDiagnostic")(
     const abort = () => {
       void close().catch(() => {})
     }
+    yield* Effect.addFinalizer((exit) =>
+      Exit.isFailure(exit) || !actor.getSnapshot().matches("streaming")
+        ? nativeOperation(close, (cause) => cause).pipe(orDieAll)
+        : Effect.void
+    )
     request.signal.addEventListener("abort", abort, { once: true })
     own(
       work.then(() => {
         request.signal.removeEventListener("abort", abort)
       })
-    )
-    yield* Effect.addFinalizer((exit) =>
-      Exit.isFailure(exit) || !actor.getSnapshot().matches("streaming")
-        ? nativeOperation(close, (cause) => cause).pipe(orDieAll)
-        : Effect.void
     )
     if (request.signal.aborted) abort()
     const ready = yield* waitFor(
