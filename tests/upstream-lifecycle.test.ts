@@ -220,6 +220,7 @@ it("retains joined cleanup reasons when releasing the diagnostic reader lock als
 
 it("joins delayed admission and removes the listener if registering retained work throws", async () => {
   vi.stubGlobal("IdentityTransformStream", TransformStream)
+  const began = deferred()
   const admission = deferred<boolean>()
   const defect = new Error("registration failed")
   const controller = new AbortController()
@@ -227,7 +228,10 @@ it("joins delayed admission and removes the listener if registering retained wor
     signal: controller.signal,
   })
   const peer = {
-    observeUpstream: vi.fn((_id: string) => admission.promise),
+    observeUpstream: vi.fn((_id: string) => {
+      began.resolve()
+      return admission.promise
+    }),
     releaseUpstream: vi.fn(async (_id: string) => {}),
   }
   const result = Effect.runPromiseExit(
@@ -236,7 +240,7 @@ it("joins delayed admission and removes the listener if registering retained wor
     }).pipe(Effect.scoped)
   )
   try {
-    await turn()
+    await began.promise
     expect(peer.observeUpstream).toHaveBeenCalledTimes(1)
     expect(peer.releaseUpstream).not.toHaveBeenCalled()
     admission.resolve(true)
