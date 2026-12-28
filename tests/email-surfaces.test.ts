@@ -234,9 +234,21 @@ describe("email approvals", () => {
     ).rejects.toMatchObject({ _tag: "EmailRejected" })
     expect((await run(f.access.get(operation.id)))?.status).toBe("pending")
   })
-  it("renders readable escaped details and buttons that prepare an email decision", async () => {
+  it.each([
+    ["private@agents.example.com", "Email acceptance", "Re: Email acceptance"],
+    [
+      "private@agents.example.com",
+      "Incomplete \ud800",
+      "Re: Incomplete \ufffd",
+    ],
+    [
+      "pi+home.abcdefghijklmnopqrstuvwxyz@agents.example.com",
+      "Re: A+B & 20%",
+      "Re: A+B & 20%",
+    ],
+  ])("renders decision links %#", async (recipient, subject, expected) => {
     const f = approvalsFixture(),
-      input = incoming()
+      input = { ...incoming(), recipient }
     const operation = await run(
       f.access.begin({
         id: "operation",
@@ -252,12 +264,30 @@ describe("email approvals", () => {
       emailApprovalNotice(operation, token) +
       "\n\nView this agent in Pi: https://pi.example.com/agents/personal-assistant"
     const html = await renderReplyEmail(
-      { ...record, purpose: "notification" },
+      { ...record, subject, purpose: "notification" },
       text
     )
     expect(html).toContain("Approve once")
-    expect(html).toContain("mailto:private@agents.example.com?")
-    expect(html).toContain("body=APPROVE+")
+    const links = Array.from(
+      html.matchAll(/href="mailto:([^"]+)"/g),
+      (match) => match[1]!
+    )
+    expect(links).toHaveLength(2)
+    for (const [index, link] of links.entries()) {
+      const [to, query] = link.split("?")
+      const fields = Object.fromEntries(
+        query!
+          .split("&amp;")
+          .map((pair) => pair.split("=").map(decodeURIComponent))
+      )
+      expect(decodeURIComponent(to!)).toBe(recipient)
+      expect(emailDecision(fields.body)).toEqual({
+        approve: index === 0,
+        token,
+      })
+      expect(fields.subject).toBe(expected)
+    }
+    expect(emailDecision(`APPROVE+${token}`)).toBeUndefined()
     expect(html).toContain("Command: &lt;script&gt;")
     expect(html).not.toContain("<script>")
     expect(html).toContain(
