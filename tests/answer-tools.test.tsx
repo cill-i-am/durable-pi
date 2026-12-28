@@ -1,10 +1,12 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 
+import { toolReceipt } from "../src/access/adapters/receipt"
 import { builtInTools } from "../src/access/contracts"
 import { RichResult } from "../src/features/rich-results/rich-result"
 import { matchesFilter } from "../src/features/rich-results/table-controls"
 import { lookupRoute } from "../src/rich-results/adapters/lookups"
+import { richResultTools } from "../src/rich-results/adapters/tools"
 import {
   definitions,
   parseAnswerResult,
@@ -40,6 +42,84 @@ const stops = [
   { name: "Gallery", address: "Dublin", latitude: 53.3409, longitude: -6.2526 },
   { name: "Park", address: "Dublin", latitude: 53.3382, longitude: -6.2591 },
 ]
+
+async function runTool(name: string, input: unknown) {
+  const tool = richResultTools().find((item) => item.name === name)!
+  const receipt = toolReceipt(
+    await tool.execute(
+      input as never,
+      {} as never,
+      { abortSignal: new AbortController().signal } as never
+    )
+  )
+  const block = receipt.output?.[0]
+  if (block?.type !== "text") throw new Error("Expected tool text")
+  if (receipt.isError) throw new Error(block.text)
+  return parseAnswerResult(block.text)!.elements
+}
+
+describe("verified rich tool results", () => {
+  it.each([
+    "1/(1/0)",
+    "1 ÷ (10^400)",
+    "1/(1e308 * 2)",
+    "1/(1e308 + 1e308)",
+    "1e400^0",
+    "((-1)^0.5)^0",
+  ])("rejects nonfinite intermediates in %s", async (expression) => {
+    await expect(
+      runTool("calculate", { title: "Split", expression, unit: "EUR" })
+    ).rejects.toThrow(/finite/)
+  })
+  it("recomputes embedded expressions with the same finite checks and precedence", async () => {
+    const brief = (expression: string) =>
+      runTool("show_brief", {
+        title: "Split",
+        summary: "Proposed",
+        date: "Today",
+        cards: [
+          {
+            type: "Calculation",
+            props: { title: "Share", expression, unit: "EUR", result: 999 },
+          },
+          { type: "DataTable", props: table },
+        ],
+      })
+    expect((await brief("1 ÷ (1/2) + 10 × 20%")).card0!.props.result).toBe(4)
+    await expect(brief("1 ÷ (1 ÷ 0)")).rejects.toThrow(/finite/)
+  })
+  it("converts large finite measurements and rejects true overflow", async () => {
+    const convert = async (value: number, from: string, to: string) =>
+      (await runTool("convert_units", { value, from, to })).answer!.props.result
+    expect(await convert(1e307, "km", "mi")).toBe(6.2137119223733e306)
+    expect(await convert(5e307, "C", "F")).toBe(9e307)
+    expect(await convert(9e307, "F", "C")).toBe(5e307)
+    await expect(convert(1e308, "C", "F")).rejects.toThrow(/range/)
+    await expect(convert(-460, "F", "C")).rejects.toThrow(/absolute zero/)
+  })
+  it("keeps typed group counts and labels distinct in the summary and chart", async () => {
+    const rows = [null, "Not supplied", 1, "1", true, "true", 1, '"1"'].map(
+      (category) => ({ category })
+    )
+    const elements = await runTool("analyze_data", {
+      table: { ...table, rows },
+      groupBy: "category",
+      valueKey: "",
+      operation: "count",
+    })
+    const expected = [
+      { label: "Not supplied", value: 1 },
+      { label: '"Not supplied"', value: 1 },
+      { label: "1", value: 2 },
+      { label: '"1"', value: 1 },
+      { label: "true", value: 1 },
+      { label: '"true"', value: 1 },
+      { label: JSON.stringify('"1"'), value: 1 },
+    ]
+    expect(elements.summary!.props.rows).toEqual(expected)
+    expect(elements.chart!.props.values).toEqual(expected)
+  })
+})
 
 describe("composed answer tools", () => {
   it.each([
