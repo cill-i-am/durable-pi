@@ -87,18 +87,25 @@ describe("private app boundaries", () => {
     globalThis.fetch = async () =>
       new Response("sensitive upstream diagnostics", { status: 401 })
     try {
-      await expect(
-        workerChatGPTAuth.refresh(
-          {
-            type: "oauth",
-            access: "test",
-            refresh: "test",
-            expires: 0,
-            clientId: "test",
-          },
-          new AbortController().signal
-        )
-      ).rejects.toThrow("ChatGPT authorization expired")
+      const refresh = workerChatGPTAuth.refresh(
+        {
+          type: "oauth",
+          access: "test",
+          refresh: "test",
+          expires: 0,
+          clientId: "test",
+        },
+        new AbortController().signal
+      )
+      await expect(refresh).rejects.toMatchObject({
+        _tag: "CredentialRefreshError",
+        reason: "unavailable",
+        message:
+          "ChatGPT credential refresh could not be confirmed. Reconnect the account.",
+      })
+      await expect(refresh).rejects.not.toThrow(
+        "sensitive upstream diagnostics"
+      )
     } finally {
       globalThis.fetch = original
     }

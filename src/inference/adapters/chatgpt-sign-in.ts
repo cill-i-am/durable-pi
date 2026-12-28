@@ -14,6 +14,7 @@ import {
   type CredentialError,
   type ModelCredentials,
 } from "../credentials"
+import { advanceSignIn, SignInState } from "../sign-in.machine"
 import {
   returningCredential,
   returningSignInCallback,
@@ -22,8 +23,6 @@ import {
   type ReturningSignIn,
 } from "./sign-in-protocol"
 
-export { ChatGPTSignInError } from "../credential-domain"
-import { advanceSignIn, SignInState } from "../sign-in.machine"
 const unavailable = () =>
   new ChatGPTSignInError({
     message:

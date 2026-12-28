@@ -5,10 +5,14 @@ import { nativeResponse } from "../../shared/interop"
 import { nativeBytes } from "../../shared/stream"
 import { CredentialRefreshError, OAuthCredential } from "../credentials"
 
+const expiryBufferSeconds = 180
 const TokenResponse = Schema.Struct({
   access_token: Schema.String.check(Schema.isMinLength(1)),
   refresh_token: Schema.String.check(Schema.isMinLength(1)),
-  expires_in: Schema.Number.check(Schema.isFinite()),
+  expires_in: Schema.Number.check(
+    Schema.isFinite(),
+    Schema.isGreaterThanOrEqualTo(expiryBufferSeconds + 0.001)
+  ),
   scope: Schema.String,
 })
 const Denied = Schema.Struct({
@@ -53,28 +57,6 @@ export const refreshOAuth = Effect.fn("Inference.refreshOAuth")(
               }),
             uncertain
           )
-          if (!response.ok) {
-            let confirmed = false
-            if (response.body) {
-              const bytes = yield* nativeBytes(
-                response.body,
-                65_536,
-                uncertain,
-                uncertain
-              )
-              const denied = yield* Schema.decodeUnknownEffect(
-                Schema.fromJsonString(Denied)
-              )(new TextDecoder().decode(bytes)).pipe(Effect.result)
-              confirmed =
-                (response.status === 400 || response.status === 401) &&
-                denied._tag === "Success"
-            }
-            return yield* new CredentialRefreshError({
-              reason: confirmed ? "rejected" : "unavailable",
-              message:
-                "ChatGPT authorization expired. Open Model access in Settings to reconnect.",
-            })
-          }
           if (!response.body) return yield* uncertain()
           const bytes = yield* nativeBytes(
             response.body,
@@ -82,9 +64,23 @@ export const refreshOAuth = Effect.fn("Inference.refreshOAuth")(
             uncertain,
             uncertain
           )
+          const body = new TextDecoder().decode(bytes)
+          if (!response.ok) {
+            if (response.status !== 400 && response.status !== 401)
+              return yield* uncertain()
+            const denied = yield* Schema.decodeUnknownEffect(
+              Schema.fromJsonString(Denied)
+            )(body).pipe(Effect.result)
+            if (denied._tag === "Failure") return yield* uncertain()
+            return yield* new CredentialRefreshError({
+              reason: "rejected",
+              message:
+                "ChatGPT rejected the credential refresh. Open Model access in Settings to reconnect.",
+            })
+          }
           const token = yield* Schema.decodeUnknownEffect(
             Schema.fromJsonString(TokenResponse)
-          )(new TextDecoder().decode(bytes)).pipe(
+          )(body).pipe(
             Effect.mapError(
               () =>
                 new CredentialRefreshError({
@@ -94,10 +90,7 @@ export const refreshOAuth = Effect.fn("Inference.refreshOAuth")(
                 })
             )
           )
-          if (
-            !token.scope.split(/\s+/).includes("chatgpt.tokens.use.direct") ||
-            token.expires_in <= 0
-          )
+          if (!token.scope.split(/\s+/).includes("chatgpt.tokens.use.direct"))
             return yield* new CredentialRefreshError({
               reason: "invalid",
               message:
@@ -111,8 +104,7 @@ export const refreshOAuth = Effect.fn("Inference.refreshOAuth")(
             refresh: token.refresh_token,
             expires:
               (yield* Clock.currentTimeMillis) +
-              token.expires_in * 1000 -
-              180_000,
+              (token.expires_in - expiryBufferSeconds) * 1000,
           }
           return yield* Schema.decodeUnknownEffect(OAuthCredential)(next).pipe(
             Effect.mapError(uncertain)

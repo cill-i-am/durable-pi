@@ -346,16 +346,36 @@ describe("private model credentials", () => {
     expect(Exit.isFailure(exit) && Cause.hasDies(exit.cause)).toBe(true)
     expect(JSON.stringify(exit)).not.toContain("private-secret")
   })
-  it("requires reconnection after confirmed denial or uncertain transport failure", async () => {
-    for (const response of [
-      Response.json({ error: "invalid_grant" }, { status: 400 }),
-      new Response("private diagnostic", { status: 500 }),
-    ] as const) {
+  const denied =
+    "ChatGPT rejected the credential refresh. Open Model access in Settings to reconnect."
+  const uncertain =
+    "ChatGPT credential refresh could not be confirmed. Reconnect the account."
+  it.each([
+    [400, { error: "invalid_grant" }, denied],
+    [401, { error: "invalid_client" }, denied],
+    [400, { error: "invalid_grant", access_token: "ambiguous" }, uncertain],
+    [401, null, uncertain],
+    [500, "private diagnostic", uncertain],
+    [503, { error: "invalid_grant" }, uncertain],
+  ] as const)(
+    "requires reconnection after %i with body %j",
+    async (status, body, message) => {
+      let calls = 0
       const f = fixture(undefined, seed, (current) =>
-        refreshOAuth(current, async () => response)
+        refreshOAuth(current, async () => {
+          calls++
+          return typeof body === "object" && body !== null
+            ? Response.json(body, { status })
+            : new Response(body, { status })
+        })
       )
-      await expect(f.resolve()).rejects.toThrow("ChatGPT authorization expired")
+      await expect(f.resolve()).rejects.toMatchObject({
+        _tag: "CredentialUnavailable",
+        message,
+      })
       expect(f.pending()).toBe(1)
+      await expect(f.resolve()).rejects.toThrow("could not be confirmed")
+      expect(calls).toBe(1)
     }
-  })
+  )
 })
