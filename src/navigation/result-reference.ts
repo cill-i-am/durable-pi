@@ -1,4 +1,4 @@
-import { Schema } from "effect"
+import { Option, Schema } from "effect"
 
 /** Only recorded identities travel in a URL. Result data and private view values
  * stay inside the signed-in assistant's mounted workspace. */
@@ -9,17 +9,27 @@ const identity = Schema.Struct({
 })
 export type ResultIdentity = typeof identity.Type
 
-export function resultReference(value: ResultIdentity) {
-  const checked = Schema.decodeUnknownSync(identity)(value)
+const referencePattern = /^r_[A-Za-z0-9_-]{1,800}$/
+
+export function linkableResultReference(value: ResultIdentity) {
+  const checked = Option.getOrNull(Schema.decodeUnknownOption(identity)(value))
+  if (!checked) return null
   const bytes = new TextEncoder().encode(JSON.stringify(checked))
-  return `r_${btoa(String.fromCharCode(...bytes))
+  const reference = `r_${btoa(String.fromCharCode(...bytes))
     .replaceAll("+", "-")
     .replaceAll("/", "_")
     .replaceAll("=", "")}`
+  return referencePattern.test(reference) ? reference : null
+}
+
+export function resultReference(value: ResultIdentity) {
+  const reference = linkableResultReference(value)
+  if (!reference) throw new Error("Invalid saved result reference.")
+  return reference
 }
 
 export function parseResultReference(value: string): ResultIdentity {
-  if (!/^r_[A-Za-z0-9_-]{1,800}$/.test(value))
+  if (!referencePattern.test(value))
     throw new Error("Invalid saved result reference.")
   const bytes = Uint8Array.from(
     atob(value.slice(2).replaceAll("-", "+").replaceAll("_", "/")),

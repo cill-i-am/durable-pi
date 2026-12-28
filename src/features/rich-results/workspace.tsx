@@ -2,7 +2,7 @@ import { Button } from "@workspace/ui/components/button"
 import { ArrowUpRight } from "lucide-react"
 import { useContext, type ReactNode } from "react"
 
-import { resultReference } from "@/navigation/result-reference"
+import { linkableResultReference } from "@/navigation/result-reference"
 
 import {
   ResultElementContext,
@@ -31,7 +31,7 @@ export function AnswerWorkspace({
   const workspace = useContext(ResultWorkspaceContext)
   const identity = useContext(ResultElementContext)
   const source = useContext(ResultSourceContext)
-  const reference = identity ? resultReference(identity) : null
+  const reference = identity ? linkableResultReference(identity) : null
   const promoted = !!reference && !!workspace?.opened.includes(reference)
   const ownsSurface =
     source?.surface === "workbench" && source.reference === reference
