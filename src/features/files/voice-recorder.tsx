@@ -10,7 +10,10 @@ import { nativeOperation } from "@/shared/interop"
 
 import { fileWorkFailures } from "./owned-work"
 import { openVoiceCapture } from "./voice-capture"
-import { voiceRecorderMachine } from "./voice-recorder.machine"
+import {
+  voiceRecorderMachine,
+  voiceReloadReason,
+} from "./voice-recorder.machine"
 
 type Machine = ReturnType<typeof voiceRecorderMachine>
 
@@ -83,10 +86,7 @@ export function VoiceRecorder({
   const releasing = snapshot?.matches("releasing")
   const uploading = snapshot?.matches("uploading")
   const blocked = snapshot?.matches("blocked")
-  useReloadGuard(
-    "Finish or cancel the voice recording before reloading.",
-    !idle
-  )
+  useReloadGuard(voiceReloadReason(snapshot))
   const command = (type: "START" | "FINISH" | "CANCEL") => {
     if (actor) Effect.runFork(send(actor, { type }))
   }

@@ -9,6 +9,7 @@ import { fileMutationMachine } from "../src/features/files/file-mutation.machine
 import { fileRefreshMachine } from "../src/features/files/file-refresh.machine"
 import { makeFilesOwner } from "../src/features/files/files-owner"
 import { uploadsMachine } from "../src/features/files/uploads.machine"
+import { voiceRecorderMachine } from "../src/features/files/voice-recorder.machine"
 import { nativeOperation } from "../src/shared/interop"
 import type { FileInfo } from "../src/workspace/files"
 
@@ -54,6 +55,7 @@ it.effect(
         duplicate = yield* Deferred.make<void>()
       yield* send(actor, {
         type: "START",
+        recording: false,
         requests: [input],
         capacity: 4,
         retry: false,
@@ -62,6 +64,7 @@ it.effect(
       yield* Deferred.await(started)
       yield* send(actor, {
         type: "START",
+        recording: false,
         requests: [input],
         capacity: 4,
         retry: false,
@@ -76,6 +79,7 @@ it.effect(
       const retry = yield* Deferred.make<void>()
       yield* send(actor, {
         type: "START",
+        recording: false,
         requests: [failed],
         capacity: 4,
         retry: true,
@@ -108,6 +112,7 @@ it.effect(
       const input = request()
       yield* send(actor, {
         type: "START",
+        recording: false,
         requests: [{ ...input, file: {} }],
         capacity: 4,
         retry: false,
@@ -119,7 +124,14 @@ it.effect(
         [[input], 0, false],
       ] as const) {
         const reply = yield* Deferred.make<void>()
-        yield* send(actor, { type: "START", requests, capacity, retry, reply })
+        yield* send(actor, {
+          type: "START",
+          recording: false,
+          requests,
+          capacity,
+          retry,
+          reply,
+        })
         yield* Deferred.await(reply)
       }
       expect(calls).toBe(0)
@@ -145,6 +157,7 @@ it.effect(
       const reply = yield* Deferred.make<void>()
       yield* send(actor, {
         type: "START",
+        recording: false,
         requests: [
           { ...request(), file: new File([], "empty.txt") },
           {
@@ -182,6 +195,7 @@ it.effect(
       const reply = yield* Deferred.make<void>()
       yield* send(actor, {
         type: "START",
+        recording: false,
         requests: [
           request(),
           { ...request(), id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" },
@@ -276,6 +290,7 @@ it.effect(
       ).pipe(Scope.provide(scope))
       yield* send(actor, {
         type: "START",
+        recording: false,
         requests: [request()],
         capacity: 4,
         retry: false,
@@ -579,6 +594,106 @@ for (const phase of ["idle", "loading"] as const) {
         expect(calls).toBe(6)
         expect(actor.getSnapshot().context.preparing).toBe(false)
         expect(cache.read().files).toEqual([])
+      }).pipe(Effect.scoped)
+  )
+}
+
+for (const finish of ["manual", "deadline", "full"] as const) {
+  it.effect(
+    `${finish} voice finish retains a rejected recording until explicit retry with capacity`,
+    () =>
+      Effect.gen(function* () {
+        const cache = makeFilesCache([])
+        const recording = new File(["voice"], "voice-message.ogg")
+        const stale = {
+          ...file,
+          name: recording.name,
+          size: recording.size,
+          status: "uploading" as const,
+        }
+        const calls: FormData[] = []
+        let release!: (response: Response) => void
+        const gate = new Promise<Response>((resolve) => {
+          release = resolve
+        })
+        const started = yield* Deferred.make<void>()
+        const original = globalThis.fetch
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            globalThis.fetch = async (input, options) => {
+              if (!String(input).includes("/upload"))
+                return Response.json({ files: [stale] })
+              const body = options!.body as FormData
+              calls.push(body)
+              if (finish !== "full" && calls.length === 1) {
+                Deferred.doneUnsafe(started, Effect.void)
+                return gate
+              }
+              return Response.json({
+                ...file,
+                id: body.get("id"),
+                name: recording.name,
+              })
+            }
+          }),
+          () =>
+            Effect.sync(() => {
+              globalThis.fetch = original
+            })
+        )
+        const owner = yield* makeFilesOwner("alpha", cache)
+        yield* owner.refresh()
+        const voice = yield* createEffectActor(
+          voiceRecorderMachine({
+            open: () =>
+              Effect.succeed({
+                ready: Effect.void,
+                record: Effect.never,
+                finish: Effect.succeed(recording),
+                close: Effect.void,
+              }),
+            upload: (file) => owner.upload([file], true, "recording"),
+          })
+        )
+        yield* send(voice, { type: "START" })
+        yield* waitFor(voice, (s) => s.matches("recording"))
+        const fill = () => {
+          for (const id of ["1", "2", "3", "4"]) cache.select({ ...file, id })
+        }
+        if (finish === "full") fill()
+        const other =
+          finish === "full"
+            ? null
+            : yield* Effect.forkChild(owner.upload([request().file], false))
+        if (other) yield* Deferred.await(started)
+        if (finish === "manual") yield* send(voice, { type: "FINISH" })
+        else yield* TestClock.adjust("10 minutes")
+        yield* waitFor(voice, (s) => s.matches("idle"))
+        const retained = owner
+          .read()
+          .uploads.find((item) => item.file === recording)
+        if (other) {
+          release(Response.json({ ...file, id: calls[0]!.get("id") }))
+          yield* Fiber.join(other)
+        }
+        expect(retained).toMatchObject({ status: "failed", attach: true })
+        expect(retained!.id).not.toBe(stale.id)
+        const previous = other ? 1 : 0
+        expect(calls).toHaveLength(previous)
+        if (other) fill()
+        yield* owner.retry(retained!)
+        expect(calls).toHaveLength(previous)
+        expect(owner.read().uploads[0]!.file).toBe(recording)
+        cache.remove(["1"])
+        yield* owner.retry(retained!)
+        yield* owner.retry(retained!)
+        expect(calls).toHaveLength(previous + 1)
+        expect(calls[previous]!.get("id")).toBe(retained!.id)
+        expect(calls[previous]!.get("file")).toBe(recording)
+        expect(cache.read().selected.map((item) => item.id)).toContain(
+          retained!.id
+        )
+        expect(owner.read().uploads).toEqual([])
       }).pipe(Effect.scoped)
   )
 }

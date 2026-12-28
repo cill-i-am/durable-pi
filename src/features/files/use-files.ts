@@ -75,9 +75,13 @@ export function useFiles(
     attachmentsReady: data.selected.every(attachmentSelectable),
     refresh,
     select: cache.select,
-    upload: (chosen: readonly File[], attach: boolean) =>
+    upload: (
+      chosen: readonly File[],
+      attach: boolean,
+      source?: "recording" | "picker"
+    ) =>
       owner
-        ? Effect.runPromise(owner.upload(chosen, attach))
+        ? Effect.runPromise(owner.upload(chosen, attach, source))
         : Promise.resolve(),
     retry: (attempt: UploadAttempt) =>
       owner ? Effect.runPromise(owner.retry(attempt)) : Promise.resolve(),

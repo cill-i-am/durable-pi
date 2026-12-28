@@ -84,7 +84,7 @@ export const makeFilesOwner = (agentId: string, cache: FilesCache) =>
       )
     const start = (
       requests: readonly Omit<UploadAttempt, "status">[],
-      retry: boolean
+      source: "recording" | "picker" | "retry"
     ) =>
       Effect.gen(function* () {
         const reply = yield* Deferred.make<void>()
@@ -94,7 +94,8 @@ export const makeFilesOwner = (agentId: string, cache: FilesCache) =>
         yield* send(uploads, {
           type: "START",
           requests,
-          retry,
+          retry: source === "retry",
+          recording: source === "recording",
           capacity,
           reply,
         })
@@ -129,10 +130,16 @@ export const makeFilesOwner = (agentId: string, cache: FilesCache) =>
           yield* send(query, { type: "REFRESH", reply })
           yield* settled(reply, undefined)
         }),
-      upload: (chosen: readonly File[], attach: boolean) =>
+      upload: (
+        chosen: readonly File[],
+        attach: boolean,
+        source: "recording" | "picker" = "picker"
+      ) =>
         Effect.suspend(() => {
           const used = new Set<string>()
           const requests = chosen.map((file) => {
+            if (source === "recording")
+              return { file, attach, id: crypto.randomUUID() }
             const id =
               cache
                 .read()
@@ -147,9 +154,9 @@ export const makeFilesOwner = (agentId: string, cache: FilesCache) =>
             used.add(id)
             return { id, file, attach }
           })
-          return start(requests, false)
+          return start(requests, source)
         }),
-      retry: (attempt: UploadAttempt) => start([attempt], true),
+      retry: (attempt: UploadAttempt) => start([attempt], "retry"),
       dismiss: (id: string) => send(uploads, { type: "DISMISS", id }),
       mutate: (id: string, action: FileAction, name?: string) =>
         Effect.gen(function* () {

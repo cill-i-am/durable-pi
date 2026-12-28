@@ -1,5 +1,6 @@
 import { createEffectLogic, setupEffect, withActorScope } from "@xstate/effect"
 import { Cause, Effect, Exit, Schema, type Scope } from "effect"
+import type { SnapshotFrom } from "xstate"
 import { standardSchemaValidator } from "xstate/validation"
 
 export interface VoiceCapture {
@@ -202,4 +203,16 @@ export function voiceRecorderMachine(work: {
       blocked: {},
     },
   })
+}
+
+export function voiceReloadReason(
+  snapshot: SnapshotFrom<ReturnType<typeof voiceRecorderMachine>> | null
+) {
+  if (!snapshot || snapshot.matches("idle") || snapshot.matches("blocked"))
+    return null
+  if (snapshot.matches("releasing"))
+    return "Wait for microphone release before reloading."
+  if (snapshot.matches("uploading"))
+    return "Wait for the recording upload before reloading."
+  return "Finish or cancel the voice recording before reloading."
 }
