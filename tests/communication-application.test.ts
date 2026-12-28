@@ -6,6 +6,7 @@ import { TestClock } from "effect/testing"
 import { expect, it, vi } from "vitest"
 
 import { AgentId } from "../src/agents/domain"
+import { communicationRequest } from "../src/communication/adapters/http"
 import {
   continuationId,
   WebCryptoContinuationIdentity,
@@ -13,6 +14,7 @@ import {
 import { CommunicationRunner } from "../src/communication/adapters/lifecycle"
 import { sqliteMailbox } from "../src/communication/adapters/sqlite"
 import {
+  Communication,
   makeCommunication,
   type Host,
 } from "../src/communication/communication"
@@ -185,6 +187,32 @@ async function fixture(
     preparations: () => preparations,
   }
 }
+it("rejects malformed communication identities before lookup and decodes valid tasks", async () => {
+  const { app } = await fixture()
+  const task = await run(app.delegate(brief, source))
+  const get = vi.spyOn(app, "get")
+  const read = (id: string) => {
+    const path = "communication/" + id
+    return run(
+      communicationRequest(
+        new Request("https://fixture/api/agent/" + path),
+        path
+      ).pipe(Effect.provideService(Communication, app))
+    )
+  }
+  for (const id of ["%", "%E0%A4", "%2F"]) {
+    const response = await read(id)
+    expect(response.status).toBe(400)
+    expect(await response.json()).toEqual({
+      error: "Invalid task identity.",
+      code: "invalid",
+    })
+  }
+  expect(get).not.toHaveBeenCalled()
+  const response = await read(encodeURIComponent(task.id))
+  expect(response.status).toBe(200)
+  expect(await response.json()).toMatchObject({ id: task.id })
+})
 it("replays an approved tool with the same task and rejects changed content", async () => {
   const f = await fixture(),
     first = await run(f.app.delegate(brief, source)),

@@ -182,6 +182,39 @@ describe("Code execution", () => {
       Schema.decodeUnknownSync(CodeInput)({ ...input, data: "invalid" })
     ).toThrow()
   })
+  it.each([
+    ["POST", "/cancel/extra", "/cancel"],
+    ["GET", "//extra", ""],
+  ])(
+    "requires an exact %s execution route before dispatch",
+    async (method, invalid, valid) => {
+      const { execution } = fixture()
+      const id = "code:test/part"
+      const operation = await run(execution.start({ ...input, id }))
+      await run(operation.completion)
+      const get = vi.spyOn(execution, "get")
+      const cancel = vi.spyOn(execution, "cancel")
+      const invoke = (suffix: string) => {
+        const path = "execution/" + encodeURIComponent(id) + suffix
+        return run(
+          executionRequest(
+            execution,
+            new Request("https://fixture/api/agent/" + path, { method }),
+            path,
+            vi.fn()
+          )
+        )
+      }
+      expect((await invoke(invalid)).status).toBe(404)
+      expect((await invoke(valid + "/")).status).toBe(404)
+      expect(get).not.toHaveBeenCalled()
+      expect(cancel).not.toHaveBeenCalled()
+      const response = await invoke(valid)
+      expect(response.status).toBe(200)
+      expect(await response.json()).toMatchObject({ id })
+      expect(method === "GET" ? get : cancel).toHaveBeenCalledWith(id)
+    }
+  )
   it("keeps bot run history isolated and rejects oversized HTTP requests", async () => {
     const a = fixture(),
       b = fixture()
