@@ -95,6 +95,47 @@ describe("recorded result identity and view retention", () => {
     expect(() => parseWorkspaceItem("files", long)).toThrow()
   })
 
+  it("enforces the canonical payload limit in UTF-8 bytes before issuing links", () => {
+    const boundary = {
+      ...identity,
+      tool: "界".repeat(160),
+      element: "e".repeat(50),
+    }
+    const encoded = resultReference(boundary)
+    expect(encoded.length).toBe(802)
+    expect(parseResultReference(encoded)).toEqual(boundary)
+    const path = "/agents/home/results/" + encoded
+    expect(workspaceReturnPath(path)).toBe(path)
+    for (const element of ["e".repeat(51), "界".repeat(80)]) {
+      expect(() => resultReference({ ...boundary, element })).toThrow()
+    }
+  })
+
+  it("keeps oversized recorded identities inline without offering a broken link", () => {
+    const results = {
+      store: createResultViewStore(),
+      source: () => source,
+      retain: () => undefined,
+    }
+    const render = (tool: string) =>
+      renderToStaticMarkup(
+        <ResultWorkspaceProvider
+          results={results}
+          opened={[]}
+          onOpen={() => {}}
+        >
+          <RichResult
+            output={tableOutput}
+            identity={{ turn: identity.turn, tool }}
+          />
+        </ResultWorkspaceProvider>
+      )
+    expect(render("界".repeat(160))).toContain("Open in workbench")
+    const oversized = render("\u0000".repeat(160))
+    expect(oversized).toContain("<table")
+    expect(oversized).not.toContain("Open in workbench")
+  })
+
   it("uses the existing result path and safe return navigation without private bodies", () => {
     const params = {
       agentId: parseAgentReference("home"),
