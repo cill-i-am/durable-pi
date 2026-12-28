@@ -278,23 +278,54 @@ describe("Linux commands", () => {
     expect(Effect.runSync(f.repository.checkpoint())).toBeNull()
     expect(Effect.runSync(f.repository.get(input.id))?.status).toBe("cancelled")
   })
-  it("bounds output and destroys a runaway command", async () => {
-    const f = fixture({
-      execute: async (_, append) => {
-        append("x".repeat(MAX_OUTPUT + 1))
-        return 0
-      },
-    })
-    await (
-      await run(f.terminal.start(input))
-    ).completion
-    expect(Effect.runSync(f.repository.get(input.id))).toMatchObject({
-      status: "failed",
-      output: "x".repeat(MAX_OUTPUT),
-    })
-    expect(Effect.runSync(f.repository.checkpoint())).toBeNull()
-    expect(f.runtime.close).toHaveBeenCalledTimes(3)
-  })
+  it.each([
+    ["x".repeat(MAX_OUTPUT - 1), ""],
+    ["x".repeat(MAX_OUTPUT), ""],
+    ["x".repeat(MAX_OUTPUT - 2), "🧭"],
+  ])(
+    "accepts output within the inclusive UTF-16 code unit budget (%#)",
+    async (first, last) => {
+      const f = fixture({
+        execute: async (_, append) => {
+          append(first)
+          append(last)
+          return 0
+        },
+      })
+      await (
+        await run(f.terminal.start(input))
+      ).completion
+      expect(Effect.runSync(f.repository.get(input.id))).toMatchObject({
+        status: "succeeded",
+        output: first + last,
+      })
+      expect(Effect.runSync(f.repository.checkpoint())).toEqual(checkpoint)
+    }
+  )
+  it.each([
+    ["x".repeat(MAX_OUTPUT + 1), ""],
+    ["x".repeat(MAX_OUTPUT), "y"],
+  ])(
+    "bounds output and destroys a runaway command (%#)",
+    async (first, last) => {
+      const f = fixture({
+        execute: async (_, append) => {
+          append(first)
+          append(last)
+          return 0
+        },
+      })
+      await (
+        await run(f.terminal.start(input))
+      ).completion
+      expect(Effect.runSync(f.repository.get(input.id))).toMatchObject({
+        status: "failed",
+        output: "x".repeat(MAX_OUTPUT),
+      })
+      expect(Effect.runSync(f.repository.checkpoint())).toBeNull()
+      expect(f.runtime.close).toHaveBeenCalledTimes(3)
+    }
+  )
   it("keeps terminal outcomes immutable and never replays interrupted work", async () => {
     const f = fixture()
     Effect.runSync(
