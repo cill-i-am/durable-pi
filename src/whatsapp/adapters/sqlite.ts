@@ -154,6 +154,17 @@ export class WhatsAppStore {
       )
     )
   }
+  private requireInboxSpace(retained?: number) {
+    return Effect.gen({ self: this }, function* () {
+      if (
+        (retained !== undefined && retained >= WHATSAPP_MAX_RECORDS) ||
+        (yield* this.pending()).length >= WHATSAPP_MAX_PENDING
+      )
+        return yield* new WhatsAppRejected({
+          message: "The WhatsApp inbox is full. Open Pi to review it.",
+        })
+    })
+  }
   receive(
     input: IncomingWhatsApp,
     agentId: AgentId,
@@ -191,13 +202,7 @@ export class WhatsAppStore {
         const [total] = yield* this.query((orm) =>
           orm.select({ total: count() }).from(whatsappMessages)
         )
-        if (
-          total!.total >= WHATSAPP_MAX_RECORDS ||
-          (yield* this.pending()).length >= WHATSAPP_MAX_PENDING
-        )
-          return yield* new WhatsAppRejected({
-            message: "The WhatsApp inbox is full. Open Pi to review it.",
-          })
+        yield* this.requireInboxSpace(total!.total)
         if (input.timestamp > Date.now() + 60_000)
           return yield* new WhatsAppRejected({
             message: "Invalid WhatsApp message timestamp.",
@@ -575,6 +580,7 @@ export class WhatsAppStore {
           return yield* new WhatsAppRejected({
             message: "This reply reached its retry limit. Open Pi.",
           })
+        yield* this.requireInboxSpace()
         if ((yield* Clock.currentTimeMillis) >= discoveryDeadline)
           return yield* new WhatsAppUnavailable()
         yield* this.query((orm) =>

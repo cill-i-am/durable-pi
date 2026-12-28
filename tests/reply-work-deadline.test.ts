@@ -307,6 +307,70 @@ describe.each(["email", "whatsapp"] as const)(
       }
     )
 
+    it.each(["failed", "uncertain"] as const)(
+      "requires a free inbox slot for a new %s retry but not its replay",
+      async (state) => {
+        const f = await fixture(channel)
+        await f.run(f.prepared("Reply"))
+        await f.run(f.claim(f.now() + REPLY_LEASE_MS))
+        await f.run(
+          f.store.finish(f.id, "provider-owner", state, null, "Interrupted")
+        )
+        const before = f.raw()
+        expect(before.state).toBe(state)
+        const waiting = crypto.randomUUID()
+        await f.receive(waiting)
+        await f.run(f.prepared("Waiting", waiting))
+        for (let i = 1; i < 20; i++) await f.receive(crypto.randomUUID())
+
+        const operationId = crypto.randomUUID()
+        const retry = (acknowledge = state === "uncertain") =>
+          f.run(
+            f.store.retry(
+              f.id,
+              acknowledge,
+              operationId,
+              f.now() + REPLY_LEASE_MS
+            )
+          )
+        const receipts = () =>
+          f.db.all(`SELECT operation_id FROM ${channel}_retries`)
+        await expect(retry()).rejects.toMatchObject({
+          _tag: channel === "email" ? "EmailRejected" : "WhatsAppRejected",
+          message: expect.stringContaining("inbox is full"),
+        })
+        expect(f.raw()).toEqual(before)
+        expect(receipts()).toEqual([])
+
+        await f.run(f.store.cancel(waiting, "Release slot"))
+        if (state === "uncertain")
+          await expect(retry(false)).rejects.toThrow(/acknowledge/)
+        await retry()
+        const accepted = f.raw()
+        expect(accepted).toMatchObject({
+          state: "waiting",
+          attempt_id: null,
+          send_deadline: null,
+          work_deadline: f.now() + REPLY_LEASE_MS,
+        })
+        f.advance(1000)
+        await retry()
+        expect(f.raw()).toEqual(accepted)
+        expect(receipts()).toEqual([{ operation_id: operationId }])
+
+        const disable = { operationId: crypto.randomUUID(), enabled: false }
+        if (channel === "email")
+          await f.run(f.email.configure({ ...disable, revision: 0 }))
+        else
+          await f.run(
+            f.whatsapp.configure({ ...disable, revision: 1 }, homeAgentId)
+          )
+        expect(
+          f.db.all(`SELECT state, COUNT(*) AS n FROM ${f.table} GROUP BY state`)
+        ).toEqual([{ state: "cancelled", n: 21 }])
+      }
+    )
+
     it.each(["active", "admit", "observe", "arm"])(
       "never renews a work deadline after a failed %s pass",
       async (stage) => {
