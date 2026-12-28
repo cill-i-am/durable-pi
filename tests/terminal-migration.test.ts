@@ -156,7 +156,7 @@ async function fixture() {
       blobs.port,
       target.kv<MigrationMarker>("migration")
     )
-  return { source, target, blobs, old, next, checkpoint }
+  return { source, target, blobs, old, next, checkpoint, exported }
 }
 it("migrates all terminal tables and owned files, preserves replay and cancellation fences, and retires legacy authority", async () => {
   const f = await fixture()
@@ -239,6 +239,69 @@ it("retains frozen source state and resumes an interrupted import after restart 
   expect(
     f.target.db.query("SELECT count(*) AS n FROM terminal_runs")[0]?.n
   ).toBe(33)
+  f.source.close()
+  f.target.close()
+})
+it.each([
+  ["checkpoint", "unavailable"],
+  ["exported", "checksum mismatch"],
+] as const)(
+  "rechecks copied %s bytes after a restart before reporting success",
+  async (file, failure) => {
+    const f = await fixture()
+    const receipt = await f.old.snapshot("pi-synthetic", async () => {})
+    const markers = f.target.kv<MigrationMarker>("migration")
+    const interrupted = new TerminalMigration(
+      targetOwner,
+      f.target.db,
+      f.blobs.port,
+      {
+        get: markers.get,
+        put: (marker) => {
+          if (marker.phase === "done") throw new Error("interrupted")
+          markers.put(marker)
+        },
+      }
+    )
+    await expect(interrupted.import(receipt)).rejects.toThrow("interrupted")
+    const progress = markers.get()
+    expect(progress).toMatchObject({ phase: "copying", receipt })
+
+    const key = f[file].key.replace(sourceOwner, targetOwner)
+    const bytes = f.blobs.objects.get(key)!
+    expect(bytes).toEqual(f.blobs.objects.get(f[file].key))
+    if (failure === "unavailable") f.blobs.objects.delete(key)
+    else f.blobs.objects.set(key, new Uint8Array(bytes.length))
+    await expect(f.next().import(receipt)).rejects.toThrow(failure)
+    await expect(f.next().verify(receipt)).rejects.toThrow(failure)
+    expect(markers.get()).toEqual(progress)
+    expect(() => f.next().assertWritable()).toThrow("migration")
+    expect(f.old.status()).toBe("snapshot")
+    expect(f.source.db.query("SELECT active FROM terminal_authority")).toEqual([
+      { active: 1 },
+    ])
+
+    f.blobs.objects.set(key, bytes)
+    await expect(f.next().import(receipt)).resolves.toMatchObject({
+      verified: true,
+      sha256: receipt.sha256,
+    })
+    expect(f.next().status()).toBe("done")
+    f.source.close()
+    f.target.close()
+  }
+)
+it("rejects a checkpoint redirected to the source before reading its bytes", async () => {
+  const f = await fixture()
+  const receipt = await f.old.snapshot("pi-synthetic", async () => {})
+  await f.next().import(receipt)
+  f.target.db.query(
+    "UPDATE terminal_checkpoint SET record=?",
+    JSON.stringify(f.checkpoint)
+  )
+  const get = vi.spyOn(f.blobs.port, "get")
+  await expect(f.next().verify(receipt)).rejects.toThrow("ownership")
+  expect(get).not.toHaveBeenCalledWith(f.checkpoint.key)
   f.source.close()
   f.target.close()
 })
