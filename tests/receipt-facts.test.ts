@@ -93,3 +93,44 @@ it.each(["content", "output"])(
     ).toBe("succeeded")
   }
 )
+
+it.each(["run_code", "run_command"])(
+  "rejects malformed %s success text inside the owning scope",
+  (tool) => {
+    const query = {
+      id: operation.id,
+      revision: operation.revision,
+      roots: [operation.turnId],
+    }
+    const corrupt = {
+      ...operation,
+      tool,
+      result: JSON.stringify({
+        isError: false,
+        output: [{ type: "text", text: "invalid" }],
+      }),
+    }
+    expect(
+      scopedReceiptFact(corrupt, { ...query, roots: ["foreign"] })
+    ).toBeUndefined()
+    expect(() => scopedReceiptFact(corrupt, query)).toThrow()
+  }
+)
+
+it("requires a nested successful code output even in previously saved receipts", () => {
+  for (const [output, expected] of [
+    [{ error: null }, "succeeded"],
+    [{ error: "" }, "failed"],
+    ["text", "failed"],
+    [undefined, "failed"],
+  ] as const) {
+    const result = JSON.stringify({
+      output: [
+        { type: "text", text: JSON.stringify({ status: "succeeded", output }) },
+      ],
+    })
+    expect(
+      receiptFact({ ...operation, tool: "run_code", result })?.outcome
+    ).toBe(expected)
+  }
+})

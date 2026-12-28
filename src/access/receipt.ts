@@ -38,14 +38,23 @@ const Result = Schema.Struct({
   content: Schema.optional(Output),
   output: Schema.optional(Output),
 })
-const ExecutionOutcome = Schema.Struct({
-  status: Schema.optional(Schema.String),
-  exitCode: Schema.optional(Schema.Number),
-  error: Schema.optional(Schema.Unknown),
-  output: Schema.optional(
-    Schema.Struct({ error: Schema.optional(Schema.Unknown) })
-  ),
-})
+const success = {
+  status: Schema.Literal("succeeded"),
+  error: Schema.optional(Schema.Null),
+}
+const commandSucceeded = Schema.is(
+  Schema.Struct({
+    ...success,
+    exitCode: Schema.Literal(0),
+    output: Schema.optional(Schema.String),
+  })
+)
+const codeSucceeded = Schema.is(
+  Schema.Struct({
+    ...success,
+    output: Schema.Struct({ error: Schema.Null }),
+  })
+)
 
 /** Interpret historical tool wire formats once, at their owning boundary.
  * Success here proves recorded execution only, never semantic correctness. */
@@ -63,19 +72,12 @@ export function receiptFact(
     return { ...fact, outcome: "unavailable" }
   const result = Schema.decodeUnknownSync(Result)(JSON.parse(operation.result))
   let failed = !!result.isError
-  if (["run_code", "run_command"].includes(tool)) {
+  if (!failed && (tool === "run_code" || tool === "run_command")) {
     const text = (result.output ?? result.content)?.find(
       (block) => block.type === "text"
     )?.text
-    const outcome = text
-      ? Schema.decodeUnknownSync(ExecutionOutcome)(JSON.parse(text))
-      : undefined
-    failed ||=
-      !outcome ||
-      outcome.status !== "succeeded" ||
-      !!outcome.error ||
-      !!outcome.output?.error ||
-      (tool === "run_command" && outcome.exitCode !== 0)
+    const succeeded = tool === "run_command" ? commandSucceeded : codeSucceeded
+    failed = !text || !succeeded(JSON.parse(text))
   }
   return { ...fact, outcome: failed ? "failed" : "succeeded" }
 }

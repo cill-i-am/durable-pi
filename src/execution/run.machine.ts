@@ -112,10 +112,13 @@ export const executionRunMachine = setupEffect({
           context.attemptId === event.attemptId &&
           context.revision === event.revision
             ? {
-                target: event.output.error ? "failed" : "succeeded",
+                target: event.output.error === null ? "succeeded" : "failed",
                 context: {
                   ...bump(context),
-                  output: event.output,
+                  output:
+                    event.output.error === ""
+                      ? { ...event.output, error: "Code threw an empty error." }
+                      : event.output,
                   finishedAt: event.now,
                 },
               }
