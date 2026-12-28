@@ -22,6 +22,7 @@ import { WorkspaceUnavailable } from "../src/workspace/files"
 import { WORKSPACE_RECOVERY_MS } from "../src/workspace/preparation.machine"
 import { workspaceRunnerMachine } from "../src/workspace/runner.machine"
 import type { PreparationClaim } from "../src/workspace/workspace"
+import { heldWorkTests } from "./runner-contract"
 
 vi.mock("agents/lifecycle", () => ({ LifecycleCapability: class {} }))
 const owners = new Set<WorkspaceRunner<unknown>>()
@@ -781,92 +782,7 @@ function completion<A>() {
   return { promise, resolve, reject }
 }
 
-for (const mode of ["step", "restore", "storage"] as const)
-  it.each([false, true])(
-    `joins held ${mode} and preserves annotated native Causes (defect %s)`,
-    async (defect) => {
-      const f = fixture(),
-        started = completion<void>(),
-        held = completion<void>()
-      const annotation = Context.make(Reason, "original")
-      const failure = Cause.fromReasons([
-        Cause.makeFailReason(new Error("checked native failure")).annotate(
-          annotation
-        ),
-        ...(defect
-          ? [
-              Cause.makeDieReason(new Error("native cleanup defect")).annotate(
-                annotation
-              ),
-            ]
-          : []),
-        Cause.makeInterruptReason(715).annotate(annotation),
-      ])
-      const work = async () => {
-        started.resolve()
-        await held.promise
-      }
-      let accepted: Promise<unknown>
-      if (mode === "step") {
-        await f.runner.wake()
-        f.step.mockImplementationOnce(async () => {
-          await work()
-          return undefined
-        })
-        accepted = f.runner.onJob({ job: f.pump(), attempt: 1 })
-      } else {
-        const effect = Effect.gen(function* () {
-          started.resolve()
-          yield* Effect.promise(() =>
-            held.promise.then(
-              () => undefined,
-              () => undefined
-            )
-          )
-          return yield* Effect.failCause(failure)
-        })
-        if (mode === "restore") f.restore.mockReturnValueOnce(effect)
-        else f.runner.host.nextWake = () => effect.pipe(Effect.as(undefined))
-        accepted = f.runner.reconcile()
-      }
-      const observed = accepted.catch((error: unknown) => error)
-      await started.promise
-      let disposed = false
-      const disposal = f.runner
-        .dispose()
-        .catch((error: unknown) => error)
-        .finally(() => {
-          disposed = true
-        })
-      await expect(f.runner.armDiscovery()).rejects.toThrow("stopped")
-      expect(disposed).toBe(false)
-      const reads = f.get.mock.calls.length
-      await f.runner.wake()
-      await f.runner.reconcile()
-      await f.runner.onJob({ job: {} as LifecycleJob, attempt: 1 })
-      await f.runner.onJobError({ job: {} as LifecycleJob, attempt: 3 }, "late")
-      expect(f.get).toHaveBeenCalledTimes(reads)
-      held.reject(failure)
-      for (const result of await Promise.all([observed, disposal])) {
-        expect(Cause.isCause(result)).toBe(true)
-        if (!Cause.isCause(result)) throw new Error("Expected a native Cause")
-        for (const reason of failure.reasons) {
-          const observed = result.reasons.find(
-            (candidate) => candidate._tag === reason._tag
-          )
-          expect(observed?._tag).toBe(reason._tag)
-          for (const [key, value] of reason.annotations)
-            expect(observed?.annotations.get(key)).toBe(value)
-          if (reason._tag === "Fail" && observed?._tag === "Fail")
-            expect(observed.error).toBe(reason.error)
-          if (reason._tag === "Die" && observed?._tag === "Die")
-            expect(observed.defect).toBe(reason.defect)
-          if (reason._tag === "Interrupt" && observed?._tag === "Interrupt")
-            expect(observed.fiberId).toBe(reason.fiberId)
-        }
-      }
-    }
-  )
+heldWorkTests(fixture, Reason)
 
 it("coalesces failed restoration and retries only for a fresh caller", async () => {
   const f = fixture(),
