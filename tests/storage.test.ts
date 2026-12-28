@@ -107,20 +107,26 @@ it.effect(
 
 it.effect("closes the Node database with its owning Scope", () =>
   Effect.gen(function* () {
-    const scope = yield* Scope.make()
-    const db = yield* makeNodeSqlite().pipe(
-      Effect.provideService(Scope.Scope, scope)
-    )
+    const scope = yield* Scope.fork(yield* Effect.scope)
+    const { db, rows } = yield* fixture.pipe(Scope.provide(scope))
+    expect(yield* rows()).toEqual([])
     yield* Scope.close(scope, Exit.void)
-    const result = yield* Effect.exit(
-      db.use((orm) => orm.select().from(rateLimit))
+    const cached = yield* Effect.exit(rows())
+    expect(Exit.isFailure(cached) && cached.cause.reasons).toMatchObject([
+      {
+        _tag: "Die",
+        defect: {
+          code: "ERR_INVALID_STATE",
+          message: "statement has been finalized",
+        },
+      },
+    ])
+    const fresh = yield* Effect.exit(
+      db.use((orm) => orm.select().from(rateLimit).limit(1))
     )
-    expect(Exit.isFailure(result)).toBe(true)
-    if (Exit.isFailure(result))
-      expect(result.cause.reasons[0]).toMatchObject({
-        _tag: "Fail",
-        error: { _tag: "EffectDrizzleQueryError" },
-      })
+    expect(Exit.isFailure(fresh) && fresh.cause.reasons).toMatchObject([
+      { _tag: "Fail", error: { _tag: "EffectDrizzleQueryError" } },
+    ])
   })
 )
 

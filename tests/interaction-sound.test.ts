@@ -362,6 +362,7 @@ it.effect(
       yield* Scope.close(scope, Exit.void)
       expect(fake.calls).toContain("cancelTone")
       expect(fake.listeners.size).toBe(0)
+      expect(fake.calls).toContain("oscillatorDisconnect")
       expect(fake.calls.indexOf("oscillatorDisconnect")).toBeLessThan(
         fake.calls.indexOf("close")
       )

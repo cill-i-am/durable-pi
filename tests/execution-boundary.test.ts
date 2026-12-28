@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest"
-import { Cause, Deferred, Effect, Exit } from "effect"
+import { Deferred, Effect, Exit, Scope } from "effect"
 import { TestClock } from "effect/testing"
 
 import { ExecutionStore } from "../src/execution/adapters/sqlite"
@@ -172,34 +172,31 @@ it.effect(
     Effect.gen(function* () {
       const defect = new Error("cancel teardown")
       const entered = yield* Deferred.make<void>()
-      let ledger!: ExecutionStore
-      const exit = yield* Effect.scoped(
-        Effect.gen(function* () {
-          ledger = new ExecutionStore(database())
-          const execution = yield* makeExecutions(
-            ledger,
-            {
-              run: () =>
-                Deferred.succeed(entered, undefined).pipe(
-                  Effect.andThen(Effect.never),
-                  Effect.ensuring(Effect.die(defect))
-                ),
-            },
-            () => Effect.sync(() => true)
-          )
-          yield* execution.start(input)
-          yield* Deferred.await(entered)
-          const stopped = yield* execution.cancel(input.id).pipe(Effect.exit)
-          expect(
-            Exit.isFailure(stopped) &&
-              stopped.cause.reasons.some(
-                (reason) => reason._tag === "Die" && reason.defect === defect
-              )
-          ).toBe(true)
-          expect(Effect.runSync(ledger.get(input.id))?.status).toBe("cancelled")
-        })
-      ).pipe(Effect.exit)
-      expect(Exit.isFailure(exit) && Cause.hasDies(exit.cause)).toBe(true)
+      const scope = yield* Scope.fork(yield* Effect.scope)
+      const ledger = new ExecutionStore(database())
+      const execution = yield* makeExecutions(
+        ledger,
+        {
+          run: () =>
+            Deferred.succeed(entered, undefined).pipe(
+              Effect.andThen(Effect.never),
+              Effect.ensuring(Effect.die(defect))
+            ),
+        },
+        () => Effect.sync(() => true)
+      ).pipe(Scope.provide(scope))
+      yield* execution.start(input)
+      yield* Deferred.await(entered)
+      const stopped = yield* execution.cancel(input.id).pipe(Effect.exit)
+      const status = (yield* ledger.get(input.id))?.status
+      const exit = yield* Scope.close(scope, Exit.void).pipe(Effect.exit)
+      for (const result of [stopped, exit]) {
+        const reasons = Exit.isFailure(result) ? result.cause.reasons : []
+        expect(reasons).toMatchObject([{ _tag: "Interrupt" }, { _tag: "Die" }])
+        const failure = reasons[1]
+        expect(failure?._tag === "Die" && failure.defect).toBe(defect)
+      }
+      expect(status).toBe("cancelled")
       expect(Effect.runSync(ledger.get(input.id))?.output).toBeNull()
     })
 )
@@ -247,37 +244,39 @@ it.effect(
             )
           ),
       })
-      const exit = yield* Effect.scoped(
-        Effect.gen(function* () {
-          const execution = yield* makeExecutions(
-            ledger,
-            {
-              run: () =>
-                Effect.sync(() => {
-                  calls++
-                  failCommit = true
-                  return output
-                }),
-            },
-            () => Effect.sync(() => true)
-          )
-          const task = yield* execution.start(input)
-          const failed = yield* task.completion.pipe(Effect.exit)
-          expect(
-            Exit.isFailure(failed) &&
-              Cause.hasFails(failed.cause) &&
-              !Cause.hasDies(failed.cause)
-          ).toBe(true)
-          expect(Effect.runSync(ledger.get(input.id))?.status).toBe("running")
-          expect(
-            yield* execution.start(input).pipe(Effect.result)
-          ).toMatchObject({
-            _tag: "Failure",
-            failure: { _tag: "ExecutionStorageError" },
-          })
-          expect(calls).toBe(1)
-        })
-      ).pipe(Effect.exit)
-      expect(Exit.isFailure(exit) && Cause.hasDies(exit.cause)).toBe(true)
+      const scope = yield* Scope.fork(yield* Effect.scope)
+      const execution = yield* makeExecutions(
+        ledger,
+        {
+          run: () =>
+            Effect.sync(() => {
+              calls++
+              failCommit = true
+              return output
+            }),
+        },
+        () => Effect.sync(() => true)
+      ).pipe(Scope.provide(scope))
+      const task = yield* execution.start(input)
+      const failed = yield* task.completion.pipe(Effect.exit)
+      const status = (yield* ledger.get(input.id))?.status
+      const replay = yield* execution.start(input).pipe(Effect.result)
+      const exit = yield* Scope.close(scope, Exit.void).pipe(Effect.exit)
+      const failure = { _tag: "Fail", error: { _tag: "ExecutionStorageError" } }
+      expect(Exit.isFailure(failed) && failed.cause.reasons).toMatchObject([
+        failure,
+        failure,
+      ])
+      expect(status).toBe("running")
+      expect(replay).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "ExecutionStorageError" },
+      })
+      expect(calls).toBe(1)
+      const fatal = { _tag: "Die", defect: failure }
+      expect(Exit.isFailure(exit) && exit.cause.reasons).toMatchObject([
+        fatal,
+        fatal,
+      ])
     })
 )
