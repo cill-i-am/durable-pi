@@ -35,7 +35,10 @@ export function renderReplyEmail(record: EmailRecord, text: string) {
       ? record.subject
       : `Re: ${record.subject}`
     const body = `${approve ? "APPROVE" : "DENY"} ${token}`
-    return `mailto:${record.recipient}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`
+    const query = new URLSearchParams({ subject, body })
+      .toString()
+      .replaceAll("+", "%20")
+    return `mailto:${record.recipient}?${query}`
   }
   // Email is static markup. The explicit edge renderer avoids Node stream and
   // dynamic renderer selection in a Durable Object's send lifecycle.

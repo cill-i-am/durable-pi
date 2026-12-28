@@ -235,11 +235,20 @@ describe("email approvals", () => {
     expect((await run(f.access.get(operation.id)))?.status).toBe("pending")
   })
   it.each([
-    ["private@agents.example.com", "Email acceptance"],
-    ["pi+home.abcdefghijklmnopqrstuvwxyz@agents.example.com", "Re: A+B & 20%"],
-  ])("renders email decisions for %s", async (recipient, subject) => {
+    ["private@agents.example.com", "Email acceptance", "Re: Email acceptance"],
+    [
+      "private@agents.example.com",
+      "Incomplete \ud800",
+      "Re: Incomplete \ufffd",
+    ],
+    [
+      "pi+home.abcdefghijklmnopqrstuvwxyz@agents.example.com",
+      "Re: A+B & 20%",
+      "Re: A+B & 20%",
+    ],
+  ])("renders decision links %#", async (recipient, subject, expected) => {
     const f = approvalsFixture(),
-      input = { ...incoming(), recipient, subject }
+      input = { ...incoming(), recipient }
     const operation = await run(
       f.access.begin({
         id: "operation",
@@ -255,7 +264,7 @@ describe("email approvals", () => {
       emailApprovalNotice(operation, token) +
       "\n\nView this agent in Pi: https://pi.example.com/agents/personal-assistant"
     const html = await renderReplyEmail(
-      { ...record, purpose: "notification" },
+      { ...record, subject, purpose: "notification" },
       text
     )
     expect(html).toContain("Approve once")
@@ -276,9 +285,7 @@ describe("email approvals", () => {
         approve: index === 0,
         token,
       })
-      expect(fields.subject).toBe(
-        subject.startsWith("Re:") ? subject : "Re: " + subject
-      )
+      expect(fields.subject).toBe(expected)
     }
     expect(emailDecision(`APPROVE+${token}`)).toBeUndefined()
     expect(html).toContain("Command: &lt;script&gt;")
