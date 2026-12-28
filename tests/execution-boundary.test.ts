@@ -191,7 +191,7 @@ it.effect(
       const status = (yield* ledger.get(input.id))?.status
       const exit = yield* Scope.close(scope, Exit.void).pipe(Effect.exit)
       for (const result of [stopped, exit]) {
-        const reasons = Exit.isFailure(result) ? result.cause.reasons : []
+        const reasons = result._tag === "Failure" ? result.cause.reasons : []
         expect(reasons).toMatchObject([{ _tag: "Interrupt" }, { _tag: "Die" }])
         const failure = reasons[1]
         expect(failure?._tag === "Die" && failure.defect).toBe(defect)
