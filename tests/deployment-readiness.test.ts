@@ -1,3 +1,5 @@
+import { setTimeout as delay } from "node:timers/promises"
+
 import { expect, it, vi } from "vitest"
 
 import { deploymentResponse } from "../src/deployment/http"
@@ -56,6 +58,51 @@ it("fails a rollout that never converges and refuses unstamped checks", async ()
   await expect(waitForDeployment(revision, host, 2000)).rejects.toThrow(
     "did not converge"
   )
+})
+
+it("reports the first route failure in order and joins cancelled siblings", async () => {
+  const base = "https://app.example"
+  vi.stubEnv("APP_URL", base)
+  vi.stubEnv("GITHUB_SHA", revision)
+  vi.stubEnv("SETUP_TOKEN", "synthetic")
+  const pages: Response[] = []
+  let joined = false
+  const network = vi.fn<typeof fetch>(async (url, init) => {
+    if (url === base + "/api/deployment") return Response.json(ready)
+    if (url === base + "/") return new Response("ok")
+    // The second failure arrives before the first. A third read is still pending.
+    if (url === base + "/agents") await delay(0)
+    if (url === base + "/agents/new") {
+      try {
+        await delay(1000, undefined, { signal: init?.signal ?? undefined })
+      } finally {
+        await delay(0)
+        joined = init?.signal?.aborted === true
+      }
+    }
+    const response = new Response("page", {
+      status: url === base + "/agents" ? 500 : 503,
+      headers: { "content-type": "text/html" },
+    })
+    pages.push(response)
+    return response
+  })
+  vi.stubGlobal("fetch", network)
+  try {
+    await expect(import("../scripts/check-deployment")).rejects.toMatchObject({
+      actual: 500,
+      expected: 200,
+    })
+    expect(joined).toBe(true)
+    expect(network.mock.calls.length).toBeLessThanOrEqual(8)
+    expect(pages.every((page) => page.bodyUsed)).toBe(true)
+    expect(
+      network.mock.calls.every(([, init]) => init?.method !== "POST")
+    ).toBe(true)
+  } finally {
+    vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
+  }
 })
 
 it("authenticates before any owner lookup or actor access and never returns private errors", async () => {
